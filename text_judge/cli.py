@@ -10,14 +10,15 @@ import json
 import sys
 from pathlib import Path
 
-from . import config, data, usage
+from . import config, data, runner, usage
 from .config import ConfigError
 from .data import DataError
-from .engines import ENGINES
+from .engines import ENGINES, get_engine
+from .rubric import RubricError, load_rubric
 
 # Errors that main() turns into "error: <message>" and exit code 2.
 # Later issues add their own error classes here.
-_USER_ERRORS: tuple[type[Exception], ...] = (DataError, ConfigError)
+_USER_ERRORS: tuple[type[Exception], ...] = (DataError, ConfigError, RubricError)
 
 
 def _fetch_delitos(args) -> int:
@@ -242,6 +243,55 @@ def _add_usage(subparsers) -> None:
     p.set_defaults(func=_usage)
 
 
+def _predict(args) -> int:
+    settings = config.resolve_run(config.load(), args.engine, args.model, args.pause)
+    rubric = load_rubric(args.rubric)
+    if args.dataset:
+        records = data.read_delitos_test(data.fetch_delitos())
+    else:
+        records = data.read_jsonl_input(args.input)
+    if args.limit is not None:
+        records = records[:args.limit]
+    engine = get_engine(settings.engine)(settings.model, timeout=args.timeout or 120)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    if args.keep_responses:
+        Path(args.keep_responses).parent.mkdir(parents=True, exist_ok=True)
+    return runner.predict(
+        records, rubric, engine, args.out, settings=settings,
+        max_calls=args.max_calls, max_seconds=args.max_seconds,
+        keep_responses=args.keep_responses)
+
+
+def _add_predict(subparsers) -> None:
+    p = subparsers.add_parser(
+        "predict", help="label texts with the host's small model, one text per call",
+        description="Label every text with every formulation of the rubric, one "
+                    "text and one formulation per call, sequentially. Re-running "
+                    "the same command resumes. Exit codes: 0 complete or budget "
+                    "used up, 2 error, 3 rate limited, 4 engine failing, 5 call "
+                    "limit reached (3-5 are resumable).")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--dataset", choices=["delitos"],
+                     help="the Delitos test set (downloaded once into the cache)")
+    src.add_argument("--input", metavar="FILE",
+                     help="a JSON-lines file with id and text (and optional gold)")
+    p.add_argument("--rubric", required=True, metavar="FILE")
+    p.add_argument("--out", required=True, metavar="FILE", help="results file (JSON lines)")
+    p.add_argument("--engine", help="override the configured engine")
+    p.add_argument("--model", help="override the configured model")
+    p.add_argument("--pause", type=float, help="seconds between calls")
+    p.add_argument("--max-calls", type=int, metavar="N",
+                   help="stop (exit 0) after N calls in this invocation")
+    p.add_argument("--max-seconds", type=float, metavar="S",
+                   help="stop (exit 0) after S seconds in this invocation")
+    p.add_argument("--limit", type=int, metavar="N", help="use only the first N texts")
+    p.add_argument("--keep-responses", metavar="FILE",
+                   help="also save the raw replies to this file (for debugging)")
+    p.add_argument("--timeout", type=float, metavar="S",
+                   help="seconds before one call is abandoned (default 120)")
+    p.set_defaults(func=_predict)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="text_judge",
@@ -250,6 +300,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_fetch_delitos(subparsers)
     _add_config(subparsers)
     _add_usage(subparsers)
+    _add_predict(subparsers)
     return parser
 
 

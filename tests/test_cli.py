@@ -210,3 +210,104 @@ def test_usage_engine_filter(workdir, capsys):
     usagemod.record("claude", "haiku", reply=Reply("t", "claude-haiku-5-5"))
     assert cli.main(["usage", "--engine", "other", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["summary"]["all"] == []
+
+
+# --- predict ----------------------------------------------------------------
+
+from pathlib import Path  # noqa: E402
+
+from text_judge.engines import ENGINES, ClaudeEngine  # noqa: E402
+from tests.conftest import FakeEngine  # noqa: E402
+
+RUBRIC_FILE = Path(__file__).resolve().parent.parent / "examples" / "delitos" / "rubric.json"
+
+
+class FakeClaude(FakeEngine):
+    name = "claude"
+    default_model = "haiku"
+
+
+def write_input(path, n=4):
+    path.write_text("".join(json.dumps({"id": i, "text": f"texto {i}"}) + "\n"
+                            for i in range(n)), encoding="utf-8")
+    return path
+
+
+def test_predict_input(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(ENGINES, "claude", FakeClaude)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = tmp_path / "res" / "out.jsonl"
+    argv = ["predict", "--input", str(write_input(tmp_path / "in.jsonl")),
+            "--rubric", str(RUBRIC_FILE), "--out", str(out)]
+    assert cli.main(argv) == 0
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert len(lines) == 12
+    assert {d["model"] for d in lines} == {"haiku"}   # the engine default
+    assert "complete: 12/12 pairs" in capsys.readouterr().out
+    # resuming makes no calls
+    assert cli.main(argv) == 0
+    assert len(out.read_text().splitlines()) == 12
+
+
+def test_predict_flags_and_limit(workdir, tmp_path, monkeypatch):
+    monkeypatch.setitem(ENGINES, "claude", FakeClaude)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = tmp_path / "out.jsonl"
+    assert cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl")),
+                     "--rubric", str(RUBRIC_FILE), "--out", str(out),
+                     "--model", "sonnet", "--limit", "2", "--max-calls", "4"]) == 0
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert len(lines) == 4 and {d["model"] for d in lines} == {"sonnet"}
+    assert {d["id"] for d in lines} == {0, 1}
+
+
+def test_predict_uses_configured_model(workdir, tmp_path, monkeypatch):
+    monkeypatch.setitem(ENGINES, "claude", FakeClaude)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    cfgmod.set_value(cfgmod.global_path(), "models.claude", "opus")
+    out = tmp_path / "out.jsonl"
+    cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl", 1)),
+              "--rubric", str(RUBRIC_FILE), "--out", str(out)])
+    assert json.loads(out.read_text().splitlines()[0])["model"] == "opus"
+
+
+def test_predict_no_model_mentions_init(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ClaudeEngine, "default_model", None)
+    out = tmp_path / "out.jsonl"
+    assert cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl")),
+                     "--rubric", str(RUBRIC_FILE), "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "/text-judge:init" in err
+    assert not out.exists()
+
+
+def test_predict_bad_rubric_and_input(workdir, tmp_path, capsys):
+    assert cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl")),
+                     "--rubric", str(tmp_path / "nope.json"),
+                     "--out", str(tmp_path / "o.jsonl")]) == 2
+    assert capsys.readouterr().err.startswith("error: ")
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text("not json\n")
+    assert cli.main(["predict", "--input", str(bad), "--rubric", str(RUBRIC_FILE),
+                     "--out", str(tmp_path / "o.jsonl")]) == 2
+    assert "line 1" in capsys.readouterr().err
+
+
+def test_predict_needs_exactly_one_source(workdir, tmp_path):
+    base = ["--rubric", str(RUBRIC_FILE), "--out", str(tmp_path / "o.jsonl")]
+    with pytest.raises(SystemExit):
+        cli.main(["predict"] + base)
+    with pytest.raises(SystemExit):
+        cli.main(["predict", "--dataset", "delitos", "--input", "x"] + base)
+
+
+def test_predict_dataset_delitos(workdir, tmp_path, monkeypatch):
+    monkeypatch.setitem(ENGINES, "claude", FakeClaude)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr(cli.data, "fetch_delitos", lambda: "zip")
+    monkeypatch.setattr(cli.data, "read_delitos_test", lambda p: [
+        {"id": i, "text": f"t{i}", "gold": "delito"} for i in range(360)])
+    out = tmp_path / "o.jsonl"
+    assert cli.main(["predict", "--dataset", "delitos", "--rubric", str(RUBRIC_FILE),
+                     "--out", str(out), "--limit", "2"]) == 0
+    assert len(out.read_text().splitlines()) == 6

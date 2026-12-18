@@ -46,6 +46,8 @@ def load_rubric(path) -> Rubric:
         fail(f"not valid JSON ({exc})")
     except UnicodeDecodeError as exc:
         fail(f"not valid UTF-8 ({exc})")
+    except OSError as exc:
+        fail(f"cannot be read ({exc})")
     if not isinstance(data, dict):
         fail("the top level must be a JSON object")
 

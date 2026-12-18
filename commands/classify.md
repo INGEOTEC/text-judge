@@ -1,0 +1,25 @@
+---
+description: Label texts with the small model of your coding agent, one text per call, using a rubric
+argument-hint: "--input FILE --rubric FILE --out FILE [--engine E] [--model M] [--max-seconds S]"
+---
+
+Label the texts of a JSON-lines file (`id`, `text`) with a rubric. The CLI does all the work; you only run it and report.
+
+1. Run this in the foreground, without changing directory, and wait for it to finish:
+
+   ```
+   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python3 -m text_judge predict $ARGUMENTS
+   ```
+
+   It sends one text and one formulation per call, one after another, with a pause between calls, so it is slow on purpose. For long inputs add `--max-seconds 480` and run the same command again until it prints `complete:`. Re-running the same command resumes where it stopped.
+
+2. Exit codes (all of 3, 4 and 5 are resumable: wait, then re-run the same command):
+   - `0`: complete, or the `--max-calls` / `--max-seconds` budget was used up (look for `complete:` or `incomplete:`).
+   - `2`: an error (bad input, configuration, or the engine is not installed). Show the `error:` line.
+   - `3`: the host kept refusing (rate limit); try again later.
+   - `4`: too many calls failed in a row; check the host CLI, then re-run.
+   - `5`: a configured call limit was reached; see `usage`, or wait for the window to free up.
+
+3. Never label a text yourself in this conversation, and never read the input texts into it: only the CLI labels them. Report the final lines of its output (progress, `complete:`/`incomplete:`, `this run:`).
+
+4. If the CLI says no model is configured, point the user to `/text-judge:init`.

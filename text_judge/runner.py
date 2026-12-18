@@ -1,0 +1,218 @@
+"""The runner: one text and one formulation per call, sequential, slow on purpose.
+
+Changing only the order of the items in a prompt changes what a model
+understands, so several texts are never sent in one call; and parallel calls
+would raise the risk of the host account being throttled. A run waits between
+calls, backs off when refused, stops at the user's call limits, and can always
+be resumed by running the same command again.
+"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from text_judge import usage
+from text_judge.engines import EngineError, EngineMissing, RateLimited
+from text_judge.parse import extract_label
+from text_judge.rubric import UNK, render
+
+EXIT_OK = 0              # complete, or a budget (--max-calls/--max-seconds) was used up
+EXIT_ERROR = 2           # bad input, configuration, or engine not installed
+EXIT_RATE_LIMITED = 3    # the host kept refusing; resumable
+EXIT_ENGINE_FAILING = 4  # too many consecutive failed pairs; resumable
+EXIT_LIMIT = 5           # a configured call limit was reached; resumable
+
+BACKOFF = (30, 60, 120, 240)   # seconds, after the 1st..4th consecutive refusal
+MAX_ATTEMPTS = 3               # per pair, for engine errors other than rate limits
+MAX_FAILED_PAIRS = 5           # consecutive skipped pairs before stopping
+PROGRESS_EVERY = 20            # calls
+
+
+def load_done(path) -> set[tuple]:
+    """The ``(id, formulation)`` pairs already finished in a results file.
+
+    Lines that do not parse (for example a run killed mid-write) are skipped.
+    """
+    done = set()
+    try:
+        f = open(path, encoding="utf-8")
+    except FileNotFoundError:
+        return done
+    with f:
+        for line in f:
+            try:
+                d = json.loads(line)
+                done.add((d["id"], d["formulation"]))
+            except (ValueError, KeyError, TypeError):
+                continue
+    return done
+
+
+def _append(path, obj: dict) -> None:
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        f.flush()
+
+
+def _now_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _fmt(value) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, float):
+        return f"{value:.4f}".rstrip("0").rstrip(".") if value else "0"
+    return str(value)
+
+
+def predict(records, rubric, engine, out, *, settings, max_calls=None,
+            max_seconds=None, keep_responses=None, sleep=None, clock=None,
+            log=None) -> int:
+    """Label every (record, formulation) pair not yet in ``out``; return an exit code.
+
+    ``sleep``, ``clock`` and ``log`` default to ``time.sleep``,
+    ``time.monotonic`` and ``print``; they are parameters so tests run instantly.
+    """
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    log = log or print
+    out = Path(out)
+
+    total = len(records) * rubric.k
+    done = load_done(out)
+    work = [(rec, k) for k in range(1, rubric.k + 1) for rec in records
+            if (rec["id"], k) not in done]
+    if not work:
+        log(f"complete: {total}/{total} pairs")
+        return EXIT_OK
+
+    if not out.exists() or out.stat().st_size == 0:
+        log(f"note: each text is sent to the model provider behind "
+            f"{engine.name} ({engine.model}).")
+
+    # A run killed mid-write leaves a last line without a newline; end it, so the
+    # next result is not glued to the garbage and lost.
+    if out.exists() and out.stat().st_size > 0:
+        with open(out, "rb") as f:
+            f.seek(-1, 2)
+            ends_with_newline = f.read(1) == b"\n"
+        if not ends_with_newline:
+            with open(out, "a", encoding="utf-8") as f:
+                f.write("\n")
+
+    start = clock()
+    calls = unk = written = 0
+    sums = {"input_tokens": None, "output_tokens": None, "cost_usd": None}
+    rl = 0               # consecutive refusals
+    failed_pairs = 0     # consecutive skipped pairs
+    code = EXIT_OK
+
+    def progress():
+        elapsed = clock() - start
+        rate = f"{calls / (elapsed / 60):.1f}" if elapsed > 0 else "-"
+        log(f"{total - len(work) + written}/{total} pairs, {unk} unk so far, "
+            f"{calls} calls, {rate} calls/min")
+
+    def over_budget() -> bool:
+        return ((max_calls is not None and calls >= max_calls)
+                or (max_seconds is not None and clock() - start >= max_seconds))
+
+    stop = False
+    backed_off = False   # the previous step was a backoff, which is its own wait
+    for rec, k in work:
+        attempts = 0
+        while True:
+            # (a) budgets
+            if over_budget():
+                stop, code = True, EXIT_OK
+                break
+            # (b) limits
+            hit = usage.check_limits(settings.engine, settings.limits)
+            if hit is not None:
+                log(hit.message())
+                stop, code = True, EXIT_LIMIT
+                break
+            # (c) the call, after the pause
+            if calls > 0 and not backed_off:
+                sleep(settings.pause)
+            backed_off = False
+            calls += 1
+            attempts += 1
+            try:
+                reply = engine.judge(render(rubric, k, rec["text"]))
+            except EngineMissing as exc:
+                log(f"error: {exc}")
+                return EXIT_ERROR
+            except RateLimited:
+                usage.record(engine.name, engine.model, error="rate_limited")
+                rl += 1
+                if rl > len(BACKOFF):
+                    log(f"rate limited {len(BACKOFF) + 1} times in a row; stopping. "
+                        "Re-run the same command to resume.")
+                    stop, code = True, EXIT_RATE_LIMITED
+                    break
+                wait = BACKOFF[rl - 1]
+                if max_seconds is not None and clock() - start + wait >= max_seconds:
+                    log(f"rate limited; the {wait} s backoff would pass --max-seconds; "
+                        "stopping. Re-run the same command to resume.")
+                    stop, code = True, EXIT_RATE_LIMITED
+                    break
+                log(f"rate limited; waiting {wait} s")
+                sleep(wait)
+                backed_off = True
+                attempts -= 1   # a refusal is not a failed attempt of the pair
+                continue
+            except EngineError as exc:
+                usage.record(engine.name, engine.model, error="engine_error")
+                if attempts < MAX_ATTEMPTS:
+                    log(f"engine error (attempt {attempts} of {MAX_ATTEMPTS}): {exc}")
+                    continue
+                failed_pairs += 1
+                log(f"engine error; skipping id {rec['id']} formulation {k} "
+                    f"(it is retried on the next run): {exc}")
+                if failed_pairs >= MAX_FAILED_PAIRS:
+                    log(f"{MAX_FAILED_PAIRS} pairs failed in a row; stopping. "
+                        "Re-run the same command to resume.")
+                    stop, code = True, EXIT_ENGINE_FAILING
+                break
+
+            # (d) the ledger, (e) the result
+            usage.record(engine.name, engine.model, reply=reply)
+            label = extract_label(reply.text, rubric)
+            _append(out, {
+                "id": rec["id"], "formulation": k, "label": label,
+                "engine": engine.name, "model": engine.model,
+                "model_id": reply.model_id, "rubric": rubric.name,
+                "time": _now_utc(),
+            })
+            if keep_responses:
+                _append(keep_responses, {"id": rec["id"], "formulation": k,
+                                         "response": reply.text})
+            for field in sums:
+                value = getattr(reply, field)
+                if value is not None:
+                    sums[field] = (sums[field] or 0) + value
+            written += 1
+            unk += label == UNK
+            rl = failed_pairs = 0
+            break
+        if calls and calls % PROGRESS_EVERY == 0 and not stop:
+            progress()
+        if stop:
+            break
+
+    # The end, always
+    if calls % PROGRESS_EVERY != 0 or stop:
+        progress()
+    left = len(work) - written
+    if left == 0:
+        log(f"complete: {total}/{total} pairs")
+    else:
+        log(f"incomplete: {left} pairs left; re-run the same command to resume")
+    log(f"this run: {calls} calls, {_fmt(sums['input_tokens'])} input tokens, "
+        f"{_fmt(sums['output_tokens'])} output tokens, "
+        f"{_fmt(sums['cost_usd'])} USD reported")
+    return code

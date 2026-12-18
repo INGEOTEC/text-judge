@@ -148,3 +148,8 @@ def test_render_text_with_braces():
     text = "algo {con} llaves {0} y {text}"
     out = render(r, 1, text)
     assert "Mensaje: " + text + "\n" in out
+
+
+def test_missing_file_is_rubric_error(tmp_path):
+    with pytest.raises(RubricError, match="nope.json"):
+        load_rubric(tmp_path / "nope.json")
