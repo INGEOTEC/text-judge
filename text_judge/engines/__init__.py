@@ -1,0 +1,17 @@
+"""Engines: one per host CLI."""
+from text_judge.engines.base import (Engine, EngineError, EngineMissing,
+                                     RateLimited, Reply)
+from text_judge.engines.claude import ClaudeEngine
+
+# Later issues add one line each here (Copilot, opencode).
+ENGINES: dict[str, type[Engine]] = {"claude": ClaudeEngine}
+
+
+def get_engine(name: str) -> type[Engine]:
+    """Raise ``ValueError`` naming the known engines when ``name`` is unknown."""
+    try:
+        return ENGINES[name]
+    except KeyError:
+        raise ValueError(
+            f"unknown engine {name!r}; known engines: {', '.join(sorted(ENGINES))}"
+        ) from None
