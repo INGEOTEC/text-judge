@@ -141,12 +141,15 @@ def test_config_broken_file_fails_everywhere(workdir, capsys, argv):
 
 def test_config_engines(workdir, fake_cli, capsys):
     fake_cli("claude", "")
+    fake_cli("copilot", "")
     assert cli.main(["config", "engines"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "claude  installed=yes  default_model=haiku"]
+        "claude  installed=yes  default_model=haiku",
+        "copilot  installed=yes  default_model=claude-haiku-5.5"]
     assert cli.main(["config", "engines", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [
-        {"name": "claude", "installed": True, "default_model": "haiku"}]
+        {"name": "claude", "installed": True, "default_model": "haiku"},
+        {"name": "copilot", "installed": True, "default_model": "claude-haiku-5.5"}]
 
 
 def test_config_engines_not_installed(workdir, tmp_path, monkeypatch, capsys):

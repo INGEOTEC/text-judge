@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from text_judge import usage
-from text_judge.engines import EngineError, EngineMissing, RateLimited
+from text_judge.engines import Engine, EngineError, EngineMissing, RateLimited
 from text_judge.parse import extract_label
 from text_judge.rubric import UNK, render
 
@@ -68,6 +68,25 @@ def _fmt(value) -> str:
     return str(value)
 
 
+def _supports_snapshot(engine) -> bool:
+    """Whether the engine overrides ``Engine.account_snapshot``."""
+    snap = getattr(engine, "account_snapshot", None)
+    return callable(snap) and getattr(snap, "__func__", None) is not Engine.account_snapshot.__func__
+
+
+def _snapshot(engine):
+    """An account snapshot, or None; reading a balance never breaks a run."""
+    try:
+        return engine.account_snapshot()
+    except Exception:  # noqa: BLE001 - the endpoint is undocumented
+        return None
+
+
+def cost_path(out) -> Path:
+    """Where the account cost of the invocations that wrote ``out`` is saved."""
+    return Path(str(out) + ".cost.jsonl")
+
+
 def predict(records, rubric, engine, out, *, settings, max_calls=None,
             max_seconds=None, keep_responses=None, sleep=None, clock=None,
             log=None) -> int:
@@ -75,7 +94,67 @@ def predict(records, rubric, engine, out, *, settings, max_calls=None,
 
     ``sleep``, ``clock`` and ``log`` default to ``time.sleep``,
     ``time.monotonic`` and ``print``; they are parameters so tests run instantly.
+
+    For engines that can read the account balance (``account_snapshot``), the
+    balance before and after the invocation is saved in ``<out>.cost.jsonl``,
+    whatever the exit code. Other engines are unaffected.
     """
+    log = log or print
+    done = load_done(out)
+    pending = any((rec["id"], k) not in done
+                  for k in range(1, rubric.k + 1) for rec in records)
+    if not (pending and _supports_snapshot(engine)):
+        return _predict(records, rubric, engine, out, settings=settings,
+                        max_calls=max_calls, max_seconds=max_seconds,
+                        keep_responses=keep_responses, sleep=sleep, clock=clock,
+                        log=log, tally={})
+    tally: dict = {}
+    start = _snapshot(engine)
+    try:
+        return _predict(records, rubric, engine, out, settings=settings,
+                        max_calls=max_calls, max_seconds=max_seconds,
+                        keep_responses=keep_responses, sleep=sleep, clock=clock,
+                        log=log, tally=tally)
+    finally:
+        end = _snapshot(engine)
+        _save_cost(engine, out, start, end, tally, log)
+
+
+def _save_cost(engine, out, start, end, tally, log) -> None:
+    if start is None and end is None:
+        log("account: balance not available")
+        return
+    delta = remaining_drop = None
+    if start is not None and end is not None:
+        delta = end["credits_used"] - start["credits_used"]
+        # credits_used only moves by whole credits; quota_remaining is finer.
+        remaining_drop = round(start["remaining"] - end["remaining"], 6)
+    sums = tally.get("sums") or {}
+    line = {
+        "time": _now_utc(),
+        "engine": engine.name,
+        "model": engine.model,
+        "start": start,
+        "end": end,
+        "calls": tally.get("calls", 0),
+        "pairs_written": tally.get("written", 0),
+        "credits_reported": sums.get("credits"),
+        "delta": delta,
+        "remaining_drop": remaining_drop,
+    }
+    try:
+        _append(cost_path(out), line)
+    except OSError as exc:
+        log(f"account: could not save {cost_path(out)}: {exc}")
+    if delta is None:
+        log("account: balance not available")
+    else:
+        log(f"account: {_fmt(delta)} used in this invocation "
+            f"({_fmt(start['remaining'])} → {_fmt(end['remaining'])} remaining)")
+
+
+def _predict(records, rubric, engine, out, *, settings, max_calls, max_seconds,
+             keep_responses, sleep, clock, log, tally) -> int:
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
     log = log or print
@@ -105,7 +184,9 @@ def predict(records, rubric, engine, out, *, settings, max_calls=None,
 
     start = clock()
     calls = unk = written = 0
-    sums = {"input_tokens": None, "output_tokens": None, "cost_usd": None}
+    sums = {"input_tokens": None, "output_tokens": None, "cost_usd": None,
+            "credits": None}
+    tally["sums"] = sums
     rl = 0               # consecutive refusals
     failed_pairs = 0     # consecutive skipped pairs
     code = EXIT_OK
@@ -140,6 +221,7 @@ def predict(records, rubric, engine, out, *, settings, max_calls=None,
                 sleep(settings.pause)
             backed_off = False
             calls += 1
+            tally["calls"] = calls
             attempts += 1
             try:
                 reply = engine.judge(render(rubric, k, rec["text"]))
@@ -196,6 +278,7 @@ def predict(records, rubric, engine, out, *, settings, max_calls=None,
                 if value is not None:
                     sums[field] = (sums[field] or 0) + value
             written += 1
+            tally["written"] = written
             unk += label == UNK
             rl = failed_pairs = 0
             break

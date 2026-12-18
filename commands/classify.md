@@ -11,6 +11,8 @@ Label the texts of a JSON-lines file (`id`, `text`) with a rubric. The CLI does 
    PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python3 -m text_judge predict $ARGUMENTS
    ```
 
+   If `${CLAUDE_PLUGIN_ROOT}` is not expanded (Copilot CLI does not expand it in commands), use the plugin directory instead: the one that contains `text_judge/__main__.py`, for example under `~/.copilot/installed-plugins/`.
+
    It sends one text and one formulation per call, one after another, with a pause between calls, so it is slow on purpose. For long inputs add `--max-seconds 480` and run the same command again until it prints `complete:`. Re-running the same command resumes where it stopped.
 
 2. Exit codes (all of 3, 4 and 5 are resumable: wait, then re-run the same command):

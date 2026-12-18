@@ -5,11 +5,11 @@ argument-hint: "[--project]"
 
 Set up text-judge: which engine and model label the texts, the pause between calls, and the call limits. Do not classify anything and do not call a model.
 
-Every command below runs from the user's current directory (do not `cd`), so that the project file `.text-judge.json` is found. `CLI` stands for `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python3 -m text_judge`. Never edit the JSON files directly: write only through `CLI config set`.
+Every command below runs from the user's current directory (do not `cd`), so that the project file `.text-judge.json` is found. `CLI` stands for `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python3 -m text_judge`. If `${CLAUDE_PLUGIN_ROOT}` is not expanded (Copilot CLI does not expand it in commands), use the plugin directory instead: the one that contains `text_judge/__main__.py`, for example under `~/.copilot/installed-plugins/`. Never edit the JSON files directly: write only through `CLI config set`.
 
 1. Run `CLI config show --json` and `CLI config engines --json`. Note the current engine, models, pause and limits, and which engines have `installed: true`.
 
-2. Round 1. Make one `AskUserQuestion` call with these questions:
+2. Round 1. Make one `AskUserQuestion` call (`ask_user` in Copilot CLI, `question` in opencode) with these questions:
    - **Where to save**: "Global (all projects)" (recommended) or "This project (`.text-judge.json`)". If `$ARGUMENTS` contains `--project`, skip this question and save in the project.
    - **Which engine labels**: only the engines with `installed: true`. Put the configured engine first and mark it as current.
 

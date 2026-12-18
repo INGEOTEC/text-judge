@@ -43,8 +43,22 @@ def test_find_project_path(tmp_path, monkeypatch):
 
 
 def test_valid_keys():
-    assert valid_keys() == ["engine", "pause", "models.claude",
-                            "limits.claude.calls_per_5h", "limits.claude.calls_per_day"]
+    assert valid_keys() == ["engine", "pause",
+                            "models.claude", "limits.claude.calls_per_5h",
+                            "limits.claude.calls_per_day",
+                            "models.copilot", "limits.copilot.calls_per_5h",
+                            "limits.copilot.calls_per_day"]
+
+
+def test_copilot_keys_are_accepted(tmp_path):
+    path = tmp_path / "c.json"
+    set_value(path, "models.copilot", "claude-haiku-5.5")
+    set_value(path, "limits.copilot.calls_per_5h", 50)
+    set_value(path, "engine", "copilot")
+    assert json.loads(path.read_text()) == {
+        "models": {"copilot": "claude-haiku-5.5"},
+        "limits": {"copilot": {"calls_per_5h": 50}}, "engine": "copilot"}
+    assert resolve_run(load()).engine == "claude"
 
 
 def test_defaults_only(tmp_path, monkeypatch):

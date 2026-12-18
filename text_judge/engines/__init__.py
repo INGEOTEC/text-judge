@@ -2,9 +2,10 @@
 from text_judge.engines.base import (Engine, EngineError, EngineMissing,
                                      RateLimited, Reply)
 from text_judge.engines.claude import ClaudeEngine
+from text_judge.engines.copilot import CopilotEngine
 
-# Later issues add one line each here (Copilot, opencode).
-ENGINES: dict[str, type[Engine]] = {"claude": ClaudeEngine}
+# Later issues add one line each here (opencode).
+ENGINES: dict[str, type[Engine]] = {"claude": ClaudeEngine, "copilot": CopilotEngine}
 
 
 def get_engine(name: str) -> type[Engine]:

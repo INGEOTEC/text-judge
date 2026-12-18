@@ -137,6 +137,48 @@ To label your own texts, give `predict --input FILE` a JSON-lines file with
 `id` and `text` (and `gold`, optionally, for `report --gold FILE`), and your own
 rubric file; in Claude Code, `/text-judge:classify` runs `predict` for you.
 
+### Copilot CLI
+
+`--engine copilot` labels with [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
+(`copilot -p`). The default model is `claude-haiku-5.5`; `config models copilot`
+lists the ids that `copilot help config` accepts, and `config set models.copilot
+<id>` or `--model` changes it. `/text-judge:init` can choose Copilot and its
+model: in Copilot CLI the question tool is `ask_user`, and because Copilot does
+not expand `${CLAUDE_PLUGIN_ROOT}` in commands, the commands fall back to the
+plugin directory (the one that contains `text_judge/__main__.py`).
+
+```bash
+python3 -m text_judge predict --dataset delitos --rubric examples/delitos/rubric.json \
+    --engine copilot --max-seconds 480 --out runs/delitos-copilot.jsonl
+```
+
+**What a call costs.** The judge runs in an empty directory, without custom
+instructions, built-in MCP servers or tools (`--available-tools ""` leaves no
+tool definition in the request; a bare `--available-tools` left 25 tools and
+about 15,000 tokens). Copilot reports every call as one premium request, but
+this account is billed in **AI credits**: with `claude-haiku-5.5` and no tools a
+call spends about 0.04 credits (about 4,400 input tokens), so a full Delitos
+run of 1,080 calls is about 42 credits of the monthly allowance.
+
+**Where the cost of a run is saved.** `predict --engine copilot` reads the
+account balance (`gh api /copilot_internal/user`, an undocumented endpoint; if it
+cannot be read the run goes on) before and after every invocation, whatever its
+exit code, and appends a line to `<out>.cost.jsonl`, next to the results. Read it with:
+
+```bash
+python3 -m text_judge copilot-cost runs/delitos-copilot.jsonl            # the cost file
+python3 -m text_judge copilot-cost runs/delitos-copilot.jsonl --refresh  # read the balance now
+```
+
+It prints one row per invocation and the cost of the whole run, the **last
+balance minus the first**, so a resumed run adds up, and so does a balance that
+updates late: run it again with `--refresh` a few minutes after the run. The
+unit is AI credits. `credits_used` is the endpoint's whole-credit figure (it
+only moves when a full credit is crossed), so for short runs read the line
+`balance (quota_remaining) dropped by`, which has a resolution of 0.1 credits.
+The figure is **exact only while nothing else uses this Copilot account**; the
+per-call credits in `usage` are Copilot's own estimate.
+
 ### Data
 
 The corpus and the reference labels come from the public release `datos-v1` of

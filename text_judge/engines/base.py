@@ -84,3 +84,12 @@ class Engine(abc.ABC):
     @abc.abstractmethod
     def judge(self, prompt: str) -> Reply:
         """Send one prompt (one text) and return the host's answer."""
+
+    @classmethod
+    def account_snapshot(cls) -> dict | None:
+        """The host account balance, when the host exposes one; ``None`` otherwise.
+
+        Engines that can read it return ``{"time", "credits_used", "remaining",
+        ...}`` and must never raise: reading a balance may not break a run.
+        """
+        return None

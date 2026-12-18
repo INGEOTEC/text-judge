@@ -341,6 +341,90 @@ def _add_report(subparsers) -> None:
     p.set_defaults(func=_report)
 
 
+COPILOT_COST_NOTE = ("note: exact only while nothing else uses this Copilot account; the "
+                     "balance can update with a delay, so check again a few minutes "
+                     "after the run with `copilot-cost` (add --refresh) to see the "
+                     "final figure.")
+
+
+def _copilot_cost(args) -> int:
+    path = runner.cost_path(args.results)
+    if not path.is_file():
+        raise DataError(f"no cost file {path}: it is written by `predict --engine "
+                        "copilot` next to the results")
+    if args.refresh:
+        snap = ENGINES["copilot"].account_snapshot()
+        if snap is None:
+            raise DataError("could not read the Copilot balance (is `gh` installed "
+                            "and logged in?)")
+        runner._append(path, {"refresh": snap})
+    rows, snapshots, first_start = [], [], None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        if "refresh" in d:
+            if isinstance(d["refresh"], dict):
+                snapshots.append(d["refresh"])
+            continue
+        rows.append({k: d.get(k) for k in ("time", "calls", "delta", "credits_reported")})
+        if first_start is None and isinstance(d.get("start"), dict):
+            first_start = d["start"]
+        if isinstance(d.get("end"), dict):
+            snapshots.append(d["end"])
+    last = snapshots[-1] if snapshots else None
+    cost = drop = None
+    if first_start is not None and last is not None:
+        cost = last["credits_used"] - first_start["credits_used"]
+        drop = first_start["remaining"] - last["remaining"]
+    result = {
+        "cost_file": str(path),
+        "invocations": rows,
+        "calls": sum(r["calls"] or 0 for r in rows),
+        "credits_reported": sum(r["credits_reported"] or 0 for r in rows) or None,
+        "measured_cost": cost,
+        "remaining_drop": drop,
+        "remaining": last["remaining"] if last else None,
+        "entitlement": last["entitlement"] if last else None,
+        "reset": last["reset"] if last else None,
+        "note": COPILOT_COST_NOTE,
+    }
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+    print(f"cost file: {path}")
+    print(f"{'time':<22}{'calls':>6}  {'delta':>8}  {'credits reported':>16}")
+    for r in rows:
+        print(f"{_fmt(r['time']):<22}{_fmt(r['calls']):>6}  {_fmt(r['delta']):>8}  "
+              f"{_fmt(r['credits_reported']):>16}")
+    print(f"total calls: {result['calls']}")
+    print(f"credits reported by Copilot for those calls: {_fmt(result['credits_reported'])}")
+    print("measured cost of the run (credits_used, last end - first start): "
+          f"{_fmt(cost)}")
+    print(f"balance (quota_remaining) dropped by: {_fmt(drop)}")
+    if last:
+        print(f"remaining: {_fmt(last['remaining'])} of {_fmt(last['entitlement'])}; "
+              f"resets {last['reset']}")
+    print(COPILOT_COST_NOTE)
+    return 0
+
+
+def _add_copilot_cost(subparsers) -> None:
+    p = subparsers.add_parser(
+        "copilot-cost", help="the measured account cost of a Copilot run",
+        description="Read the cost file that `predict --engine copilot` writes next "
+                    "to the results (RESULTS.cost.jsonl): the Copilot balance before "
+                    "and after every invocation.")
+    p.add_argument("results", metavar="RESULTS", help="the results file of the run")
+    p.add_argument("--refresh", action="store_true",
+                   help="read the balance now and use it as the last end")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_copilot_cost)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="text_judge",
@@ -351,6 +435,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_usage(subparsers)
     _add_predict(subparsers)
     _add_report(subparsers)
+    _add_copilot_cost(subparsers)
     return parser
 
 
