@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "text-judge",
+  "version": "0.0.1",
+  "description": "Classifies text with the small model of your coding agent: a rubric written as a prompt, several formulations of it, a majority vote, and the agreement among them as the measure of reliability.",
+  "author": {
+    "name": "INGEOTEC",
+    "url": "https://github.com/INGEOTEC"
+  },
+  "homepage": "https://github.com/INGEOTEC/text-judge",
+  "repository": "https://github.com/INGEOTEC/text-judge",
+  "license": "Apache-2.0",
+  "keywords": ["text-classification", "llm-as-a-judge", "prompt-optimization", "zero-shot", "few-shot", "stacking", "evomsa"]
+}
