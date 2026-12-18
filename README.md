@@ -3,7 +3,8 @@
 A plugin for [Claude Code](https://claude.com/product/claude-code),
 [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
 and [opencode](https://opencode.ai) that classifies text with the small model
-of the host it is installed in. *In development: nothing is implemented yet.*
+of the host it is installed in. *In development: Stage 1 (below) predicts with
+a rubric and no training set; the other modes are planned.*
 
 The classifier is a language model acting as a judge. The classes are described
 in a rubric, the rubric is written as a prompt in several formulations, each
@@ -19,6 +20,129 @@ Three modes are planned:
 3. **With StackBoW.** A [StackBoW](https://github.com/INGEOTEC/EvoMSA)
    classifier trained on the training set labels every text first, and the
    language model refines its output.
+
+## Stage 1: predict
+
+Stage 1 carries a judge procedure that ran on a GPU with open-weight models to
+the host CLIs. It only predicts: no training set, no fitting.
+
+**What it does.**
+
+- One **rubric** is written as a prompt in **three formulations**
+  (`examples/delitos/rubric.json`). They ask exactly the same thing and only
+  the **order** changes: formulation 2 reverses the two criteria items, and
+  formulation 3 also reverses the two options of the output-format line.
+- Each text is judged **once per formulation**. The label is read from a fixed
+  output line (`Veredicto: delito` / `Veredicto: no_delito`) by a tolerant
+  regular expression. Whatever cannot be read is `unk`; it is counted, never
+  dropped.
+- A **majority vote** over the three labels gives the prediction (`unk` counts
+  as the negative class).
+- **Consistency** is the proportion of texts whose three labels agree. It
+  measures **stability, not accuracy**: it needs no gold labels, but a judge
+  can be consistently wrong.
+
+**Why one text per call.** Changing only the order of the items in a prompt
+changes what a model understands. Putting several texts in one call would
+change the context of each of them, so every call carries exactly one text and
+one formulation, and the calls are sequential, never parallel. The judge sees
+nothing but the prompt: with Claude Code, no project `CLAUDE.md`, no tools, no
+hooks and no MCP servers.
+
+### Configuration
+
+Choosing which host and model do the labelling is the most important setting.
+Run `/text-judge:init` in Claude Code (in opencode, `/text-judge/init`): it asks
+for the engine, the model, the pause between calls and the call limits, and
+writes them with the CLI. From a shell:
+
+```bash
+python3 -m text_judge config show            # every setting and where it comes from
+python3 -m text_judge config engines         # engines and whether they are installed
+python3 -m text_judge config models claude   # model ids of an engine
+python3 -m text_judge config set models.claude sonnet
+python3 -m text_judge config set --project pause 5
+```
+
+Settings come from the built-in defaults, the **global** file
+(`~/.config/text-judge/config.json`), the **project** file (`.text-judge.json`,
+found from the current directory upwards) and command-line flags
+(`--engine`, `--model`, `--pause`); each one overrides the previous. An
+explicit `null` in the project file lifts a global limit.
+
+### Consumption and limits
+
+Every call is recorded in a **user-wide ledger**
+(`~/.local/state/text-judge/usage.jsonl`), shared by every project and session
+of text-judge on the machine. It holds counts and token/cost figures, never a
+text, a prompt or a path.
+
+```bash
+python3 -m text_judge usage --engine claude
+python3 -m text_judge config set limits.claude.calls_per_5h 100
+python3 -m text_judge config set limits.claude.calls_per_day 400
+```
+
+When a configured limit is reached, `predict` stops **before** the call that
+would exceed it and exits with code 5. **The figures are approximate**: they
+count only text-judge's own calls on this machine, while interactive work,
+other tools and other machines spend from the same host account and are not
+counted, so the real consumption is higher. Limits count calls, not tokens.
+
+### Being gentle with the host
+
+`predict` is slow on purpose: it pauses between calls (2 s by default), backs
+off 30/60/120/240 s when the host refuses, and stops instead of waiting for
+hours. It is **resumable**: re-run the same command and only the missing pairs
+are done. Exit codes:
+
+| code | meaning |
+|---|---|
+| 0 | complete, or the `--max-calls` / `--max-seconds` budget was used up |
+| 2 | error: bad input, configuration, or the engine is not installed |
+| 3 | the host kept refusing (rate limit); resumable |
+| 4 | too many calls failed in a row; resumable |
+| 5 | a configured call limit was reached; resumable |
+
+For long inputs use slices, for example `--max-seconds 480`, and repeat the
+same command until it prints `complete:`.
+
+### Privacy
+
+Every text is sent to the model provider behind the engine you chose; `predict`
+says so on the first run of a results file. The results file stores **labels
+only** (no text, no response). `--keep-responses FILE` is an explicit opt-in
+that also saves the raw replies, for debugging.
+
+### Example: the Delitos test set
+
+The public Delitos corpus (360 Spanish social-media posts, labelled as
+reporting a crime or not) is the test bed. The published reference ran the same
+three prompts with Qwen3.5 0.8B, 2B and 4B on a GPU.
+
+```bash
+python3 -m text_judge fetch-delitos
+python3 -m text_judge predict --dataset delitos --rubric examples/delitos/rubric.json \
+    --engine claude --model haiku --max-seconds 480 --out runs/delitos-haiku.jsonl
+python3 -m text_judge report runs/delitos-haiku.jsonl \
+    --rubric examples/delitos/rubric.json --dataset delitos --reference-delitos
+```
+
+That is 1,080 calls (360 texts x 3 formulations), roughly two to three and a
+half hours with `haiku`; repeat the `predict` command until it prints
+`complete: 1080/1080 pairs`. The numbers of such a run are in
+[docs/replication/delitos-claude-haiku.md](docs/replication/delitos-claude-haiku.md).
+
+To label your own texts, give `predict --input FILE` a JSON-lines file with
+`id` and `text` (and `gold`, optionally, for `report --gold FILE`), and your own
+rubric file; in Claude Code, `/text-judge:classify` runs `predict` for you.
+
+### Data
+
+The corpus and the reference labels come from the public release `datos-v1` of
+[INGEOTEC/AprendizajeComputacional](https://github.com/INGEOTEC/AprendizajeComputacional).
+They are downloaded once into `~/.cache/text-judge` (or `$TEXT_JUDGE_CACHE`),
+outside this repository, and are never committed; neither are results files.
 
 ## License
 
