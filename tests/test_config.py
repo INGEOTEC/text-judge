@@ -47,7 +47,26 @@ def test_valid_keys():
                             "models.claude", "limits.claude.calls_per_5h",
                             "limits.claude.calls_per_day",
                             "models.copilot", "limits.copilot.calls_per_5h",
-                            "limits.copilot.calls_per_day"]
+                            "limits.copilot.calls_per_day",
+                            "models.opencode", "limits.opencode.calls_per_5h",
+                            "limits.opencode.calls_per_day"]
+
+
+def test_opencode_keys_are_accepted(tmp_path):
+    path = tmp_path / "c.json"
+    set_value(path, "models.opencode", "ollama/qwen3:4b-instruct#high")
+    set_value(path, "limits.opencode.calls_per_day", 500)
+    set_value(path, "engine", "opencode")
+    assert json.loads(path.read_text()) == {
+        "models": {"opencode": "ollama/qwen3:4b-instruct#high"},
+        "limits": {"opencode": {"calls_per_day": 500}}, "engine": "opencode"}
+
+
+def test_opencode_without_a_model_is_a_config_error(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ConfigError, match="/text-judge:init"):
+        resolve_run(load(), engine="opencode")
+    assert resolve_run(load(), engine="opencode", model="p/m").model == "p/m"
 
 
 def test_copilot_keys_are_accepted(tmp_path):

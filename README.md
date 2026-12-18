@@ -179,6 +179,44 @@ only moves when a full credit is crossed), so for short runs read the line
 The figure is **exact only while nothing else uses this Copilot account**; the
 per-call credits in `usage` are Copilot's own estimate.
 
+### opencode
+
+`--engine opencode` labels with [opencode](https://opencode.ai). It has **no
+default model**: which ones exist depends on the providers you have connected.
+List them with `opencode models` and choose one with `/text-judge/init`, with
+`config set models.opencode <provider/model>`, or per run with `--model`
+(`provider/model#variant` is passed to opencode unchanged). The model is checked
+against `opencode models` before the first call, so a typo fails once, not
+1,080 times.
+
+- A **local Ollama model** (for example `ollama/qwen3:4b-instruct`) is free and
+  closest to the original open-weight setting.
+- With the `claude-agent` provider the calls spend your Claude plan.
+
+```bash
+python3 -m text_judge predict --dataset delitos --rubric examples/delitos/rubric.json \
+    --engine opencode --model ollama/qwen3:4b-instruct --timeout 300 \
+    --max-seconds 480 --out runs/delitos-opencode.jsonl
+```
+
+The judge runs as `opencode run --standalone --agent judge`, with a `judge`
+agent that has no tools and denies every permission, passed in
+`OPENCODE_CONFIG_CONTENT`. opencode's default agent sends about 4,900 tokens of
+its own system prompt and tool definitions, and a custom agent is only seen by a
+private server, which is what `--standalone` starts. Every call therefore starts
+its own server (about 10 s per call with a local model, and the first one can take
+a minute), hence `--timeout 300`. opencode exits 0 on provider
+errors, so text-judge reads the events, not the exit code.
+
+opencode does not read Claude Code plugins. To get the commands as
+`/text-judge/init` and `/text-judge/classify`, render them into opencode's
+commands directory (it writes `~/.config/opencode/commands/text-judge/`):
+
+```bash
+python3 scripts/install_opencode.py             # install
+python3 scripts/install_opencode.py --uninstall # remove
+```
+
 ### Data
 
 The corpus and the reference labels come from the public release `datos-v1` of

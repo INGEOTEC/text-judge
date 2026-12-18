@@ -13,12 +13,12 @@ from pathlib import Path
 from . import config, data, report, runner, usage
 from .config import ConfigError
 from .data import DataError
-from .engines import ENGINES, get_engine
+from .engines import ENGINES, EngineError, get_engine
 from .rubric import RubricError, load_rubric
 
 # Errors that main() turns into "error: <message>" and exit code 2.
 # Later issues add their own error classes here.
-_USER_ERRORS: tuple[type[Exception], ...] = (DataError, ConfigError, RubricError)
+_USER_ERRORS: tuple[type[Exception], ...] = (DataError, ConfigError, RubricError, EngineError)
 
 
 def _fetch_delitos(args) -> int:
@@ -244,7 +244,14 @@ def _add_usage(subparsers) -> None:
 
 
 def _predict(args) -> int:
-    settings = config.resolve_run(config.load(), args.engine, args.model, args.pause)
+    cfg = config.load()
+    try:
+        settings = config.resolve_run(cfg, args.engine, args.model, args.pause)
+    except ConfigError as exc:
+        if (args.engine or cfg.values["engine"]) == "opencode" and "no model" in str(exc):
+            raise ConfigError(f"{exc} (list the models you can use with "
+                              "`opencode models`)") from None
+        raise
     rubric = load_rubric(args.rubric)
     if args.dataset:
         records = data.read_delitos_test(data.fetch_delitos())

@@ -142,14 +142,17 @@ def test_config_broken_file_fails_everywhere(workdir, capsys, argv):
 def test_config_engines(workdir, fake_cli, capsys):
     fake_cli("claude", "")
     fake_cli("copilot", "")
+    fake_cli("opencode", "")
     assert cli.main(["config", "engines"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "claude  installed=yes  default_model=haiku",
-        "copilot  installed=yes  default_model=claude-haiku-5.5"]
+        "copilot  installed=yes  default_model=claude-haiku-5.5",
+        "opencode  installed=yes  default_model=-"]
     assert cli.main(["config", "engines", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [
         {"name": "claude", "installed": True, "default_model": "haiku"},
-        {"name": "copilot", "installed": True, "default_model": "claude-haiku-5.5"}]
+        {"name": "copilot", "installed": True, "default_model": "claude-haiku-5.5"},
+        {"name": "opencode", "installed": True, "default_model": None}]
 
 
 def test_config_engines_not_installed(workdir, tmp_path, monkeypatch, capsys):
@@ -416,3 +419,28 @@ def test_report_gold_file_without_gold(workdir, tmp_path, capsys):
     assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE),
                      "--gold", str(nogold)]) == 2
     assert "no gold labels" in capsys.readouterr().err
+
+
+def test_predict_opencode_without_a_model(workdir, tmp_path, capsys):
+    out = tmp_path / "out.jsonl"
+    assert cli.main(["predict", "--engine", "opencode",
+                     "--input", str(write_input(tmp_path / "in.jsonl")),
+                     "--rubric", str(RUBRIC_FILE), "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ")
+    assert "/text-judge:init" in err and "opencode models" in err
+    assert not out.exists()
+
+
+def test_predict_opencode_unlisted_model_is_refused_before_any_call(
+        workdir, tmp_path, fake_cli, capsys):
+    log = fake_cli("opencode", "import json, sys\n"
+                               "open(LOG, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                               "print('ollama/qwen3:4b-instruct')\n")
+    out = tmp_path / "out.jsonl"
+    assert cli.main(["predict", "--engine", "opencode", "--model", "nope/x",
+                     "--input", str(write_input(tmp_path / "in.jsonl")),
+                     "--rubric", str(RUBRIC_FILE), "--out", str(out)]) == 2
+    assert "nope/x" in capsys.readouterr().err
+    assert [json.loads(x) for x in log.read_text().splitlines()] == [["models"]]
+    assert not out.exists()
