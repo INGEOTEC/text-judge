@@ -311,3 +311,105 @@ def test_predict_dataset_delitos(workdir, tmp_path, monkeypatch):
     assert cli.main(["predict", "--dataset", "delitos", "--rubric", str(RUBRIC_FILE),
                      "--out", str(out), "--limit", "2"]) == 0
     assert len(out.read_text().splitlines()) == 6
+
+
+# --- report -----------------------------------------------------------------
+
+def write_results_file(path, n=4):
+    rows = [{"id": i, "formulation": f, "label": "delito" if i % 2 == 0 else "no_delito",
+             "engine": "claude", "model": "haiku", "model_id": "claude-haiku-5-5",
+             "rubric": "delitos", "time": "t"} for i in range(n) for f in (1, 2, 3)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def write_gold(path, n=4):
+    path.write_text("".join(
+        json.dumps({"id": i, "text": "x", "gold": "delito" if i % 2 == 0 else "no_delito"}) + "\n"
+        for i in range(n)), encoding="utf-8")
+    return path
+
+
+def test_report_with_gold(workdir, tmp_path, capsys):
+    res = write_results_file(tmp_path / "r.jsonl")
+    gold = write_gold(tmp_path / "g.jsonl")
+    assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE),
+                     "--gold", str(gold)]) == 0
+    out = capsys.readouterr().out
+    assert "claude / claude-haiku-5-5   pairs 12/12   texts complete 4" in out
+    assert "consistency 1.0000" in out
+    assert "macro-recall 1.0000" in out and "(n=4)" in out
+
+
+def test_report_without_gold(workdir, tmp_path, capsys):
+    res = write_results_file(tmp_path / "r.jsonl")
+    assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE)]) == 0
+    out = capsys.readouterr().out
+    assert "consistency" in out and "macro-recall" not in out
+
+
+def test_report_json(workdir, tmp_path, capsys):
+    res = write_results_file(tmp_path / "r.jsonl")
+    gold = write_gold(tmp_path / "g.jsonl")
+    assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE),
+                     "--gold", str(gold), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    e = out["results"][0]
+    assert (e["engine"], e["model_id"]) == ("claude", "claude-haiku-5-5")
+    assert e["consistency"] == 1.0 and e["macro_recall"] == 1.0 and e["pairs_done"] == 12
+    assert out["reference"] == []
+
+
+def test_report_dataset_and_reference(workdir, tmp_path, monkeypatch, capsys):
+    import gzip as gz
+    import csv as csvmod
+    ref = tmp_path / "ref.csv.gz"
+    with gz.open(ref, "wt", encoding="utf-8", newline="") as f:
+        w = csvmod.writer(f)
+        w.writerow(["particion", "indice", "modelo", "prompt", "etiqueta"])
+        for i in range(4):
+            for p in (1, 2, 3):
+                w.writerow(["prueba", i, "qwen3.5-2b", p, "delito" if i % 2 == 0 else "no_delito"])
+    monkeypatch.setattr(cli.data, "fetch_delitos", lambda: "zip")
+    monkeypatch.setattr(cli.data, "read_delitos_test", lambda p: [
+        {"id": i, "text": "x", "gold": "delito" if i % 2 == 0 else "no_delito"}
+        for i in range(4)])
+    monkeypatch.setattr(cli.report, "fetch_reference", lambda: ref)
+    res = write_results_file(tmp_path / "r.jsonl")
+    assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE),
+                     "--dataset", "delitos", "--reference-delitos"]) == 0
+    out = capsys.readouterr().out
+    assert "reference (Qwen3.5, GPU, published)" in out
+    assert "reference / qwen3.5-2b" in out
+
+
+def test_report_reference_requires_dataset(workdir, tmp_path, capsys):
+    res = write_results_file(tmp_path / "r.jsonl")
+    gold = write_gold(tmp_path / "g.jsonl")
+    assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE),
+                     "--reference-delitos"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "--dataset delitos" in err
+    assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE),
+                     "--gold", str(gold), "--reference-delitos"]) == 2
+
+
+def test_report_empty_results(workdir, tmp_path, capsys):
+    res = tmp_path / "empty.jsonl"
+    res.write_text("")
+    assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE)]) == 2
+    assert f"error: no results in {res}" in capsys.readouterr().err
+
+
+def test_report_missing_results_file(workdir, tmp_path, capsys):
+    assert cli.main(["report", str(tmp_path / "nope.jsonl"),
+                     "--rubric", str(RUBRIC_FILE)]) == 2
+    assert capsys.readouterr().err.startswith("error: ")
+
+
+def test_report_gold_file_without_gold(workdir, tmp_path, capsys):
+    res = write_results_file(tmp_path / "r.jsonl")
+    nogold = write_input(tmp_path / "in.jsonl")
+    assert cli.main(["report", str(res), "--rubric", str(RUBRIC_FILE),
+                     "--gold", str(nogold)]) == 2
+    assert "no gold labels" in capsys.readouterr().err

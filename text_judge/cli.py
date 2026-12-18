@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import config, data, runner, usage
+from . import config, data, report, runner, usage
 from .config import ConfigError
 from .data import DataError
 from .engines import ENGINES, get_engine
@@ -292,6 +292,55 @@ def _add_predict(subparsers) -> None:
     p.set_defaults(func=_predict)
 
 
+def _report(args) -> int:
+    rubric = load_rubric(args.rubric)
+    if args.reference_delitos and args.dataset != "delitos":
+        raise DataError("--reference-delitos compares with the published Delitos "
+                        "labels, so it requires --dataset delitos")
+    if args.reference_delitos and rubric.k != 3:
+        raise DataError("--reference-delitos needs a rubric with 3 formulations "
+                        f"(the published reference has 3); {args.rubric} has {rubric.k}")
+    gold = None
+    if args.dataset == "delitos":
+        gold = {r["id"]: r["gold"] for r in data.read_delitos_test(data.fetch_delitos())}
+    elif args.gold:
+        gold = {r["id"]: r["gold"] for r in data.read_jsonl_input(args.gold) if "gold" in r}
+        if not gold:
+            raise DataError(f"no gold labels in {args.gold}")
+    try:
+        results = report.build(
+            args.results, rubric, gold,
+            report.load_reference(report.fetch_reference()) if args.reference_delitos else None)
+    except FileNotFoundError as exc:
+        raise DataError(f"cannot read {args.results}: {exc}") from exc
+    if args.json:
+        print(json.dumps(results, indent=2, ensure_ascii=False))
+    else:
+        print(report.format_text(results, rubric))
+    return 0
+
+
+def _add_report(subparsers) -> None:
+    p = subparsers.add_parser(
+        "report", help="consistency, majority vote and label proportions of a results file",
+        description="Summarise a results file written by predict: label proportions "
+                    "per formulation, the unk rate, consistency (the share of texts "
+                    "whose labels all agree, a measure of reliability without gold "
+                    "labels) and, with gold labels, the macro-recall and macro-F1 of "
+                    "the majority vote.")
+    p.add_argument("results", metavar="RESULTS", help="the results file")
+    p.add_argument("--rubric", required=True, metavar="FILE")
+    gold = p.add_mutually_exclusive_group()
+    gold.add_argument("--dataset", choices=["delitos"],
+                      help="take the gold labels from the Delitos test set")
+    gold.add_argument("--gold", metavar="FILE",
+                      help="a JSON-lines file with id and gold")
+    p.add_argument("--reference-delitos", action="store_true",
+                   help="add the published Qwen3.5 reference (needs --dataset delitos)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_report)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="text_judge",
@@ -301,6 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_config(subparsers)
     _add_usage(subparsers)
     _add_predict(subparsers)
+    _add_report(subparsers)
     return parser
 
 
