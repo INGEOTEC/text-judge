@@ -1,0 +1,53 @@
+from pathlib import Path
+
+import pytest
+
+from text_judge.parse import extract_label
+from text_judge.rubric import Rubric, load_rubric
+
+DELITOS = load_rubric(Path(__file__).resolve().parent.parent / "examples" / "delitos" / "rubric.json")
+
+TOY = Rubric(
+    name="toy",
+    labels=("positive", "negative"),
+    negative="negative",
+    verdict_key="Label",
+    formulations=("{text}",),
+)
+
+
+@pytest.mark.parametrize("response, expected", [
+    ("Veredicto: delito", "delito"),
+    ("**Veredicto:** no_delito", "no_delito"),
+    ("Veredicto: [no delito]", "no_delito"),
+    ("el veredicto es delito", "delito"),
+    ("<think>Veredicto: delito</think>\nVeredicto: no-delito", "no_delito"),
+    ("Veredicto: [delito o no_delito]", "unk"),
+    ("Veredicto: [no_delito o delito]", "unk"),
+    ("Veredicto: delito\nVeredicto: no_delito", "no_delito"),
+    ("", "unk"),
+    ("VEREDICTO: DELITO\nExplicación breve: robo", "delito"),
+    ("Veredicto: no_delito", "no_delito"),
+])
+def test_delitos_table(response, expected):
+    assert extract_label(response, DELITOS) == expected
+
+
+def test_no_verdict_line():
+    assert extract_label("No sé qué responder.", DELITOS) == "unk"
+
+
+@pytest.mark.parametrize("response, expected", [
+    ("Label: negative", "negative"),
+    ("Label: positive", "positive"),
+    ("Label: [positive or negative]", "unk"),
+    ("Label: [negative or positive]", "unk"),
+    ("Label: positive\nLabel: negative", "negative"),
+    ("", "unk"),
+])
+def test_other_rubric(response, expected):
+    assert extract_label(response, TOY) == expected
+
+
+def test_think_without_answer_is_unk():
+    assert extract_label("<think>Veredicto: delito</think>", DELITOS) == "unk"
