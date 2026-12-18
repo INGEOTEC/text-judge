@@ -167,3 +167,46 @@ def test_config_models(workdir, capsys):
 def test_config_models_unknown_engine(workdir, capsys):
     assert cli.main(["config", "models", "nope"]) == 2
     assert "claude" in capsys.readouterr().err
+
+
+# --- usage ------------------------------------------------------------------
+
+from text_judge import usage as usagemod  # noqa: E402
+from text_judge.engines.base import Reply  # noqa: E402
+
+
+def test_usage_empty_ledger(workdir, capsys):
+    assert cli.main(["usage"]) == 0
+    out = capsys.readouterr().out
+    assert "no calls recorded yet" in out
+    assert out.rstrip("\n").splitlines()[-1] == usagemod.NOTE
+
+
+def test_usage_with_entries_and_limit(workdir, capsys):
+    cfgmod.set_value(cfgmod.global_path(), "limits.claude.calls_per_5h", 100)
+    for _ in range(3):
+        usagemod.record("claude", "haiku", reply=Reply("t", "claude-haiku-5-5", 10, 5, 0.01))
+    usagemod.record("claude", "haiku", error="rate_limited")
+    assert cli.main(["usage"]) == 0
+    out = capsys.readouterr().out
+    assert "claude-haiku-5-5" in out
+    assert "calls_per_5h: 4 of 100 used (96 left)" in out
+    assert "last 5 hours" in out and "all time" in out
+    assert out.rstrip("\n").splitlines()[-1] == usagemod.NOTE
+
+
+def test_usage_json(workdir, capsys):
+    cfgmod.set_value(cfgmod.global_path(), "limits.claude.calls_per_day", 5)
+    usagemod.record("claude", "haiku", reply=Reply("t", "claude-haiku-5-5", 10, 5, 0.01))
+    assert cli.main(["usage", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["note"] == usagemod.NOTE
+    assert out["ledger"] == str(usagemod.ledger_path())
+    assert out["summary"]["all"][0]["calls"] == 1
+    assert out["limits"] == {"claude": {"calls_per_day": {"limit": 5, "used": 1, "left": 4}}}
+
+
+def test_usage_engine_filter(workdir, capsys):
+    usagemod.record("claude", "haiku", reply=Reply("t", "claude-haiku-5-5"))
+    assert cli.main(["usage", "--engine", "other", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["summary"]["all"] == []

@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import config, data
+from . import config, data, usage
 from .config import ConfigError
 from .data import DataError
 from .engines import ENGINES
@@ -150,6 +150,98 @@ def _add_config(subparsers) -> None:
     s.set_defaults(config_func=_config_models)
 
 
+def _limit_status(entries, now, only_engine) -> dict:
+    """``{engine: {limit name: {"limit", "used", "left"}}}`` for configured limits."""
+    status = {}
+    for engine, limits in config.load().values["limits"].items():
+        if only_engine is not None and engine != only_engine:
+            continue
+        item = {}
+        for name in config.LIMIT_KEYS:
+            limit = limits.get(name)
+            if limit is None:
+                continue
+            if name == "calls_per_5h":
+                used = usage.count_calls(entries, engine, now - usage.WINDOW_5H)
+            else:
+                used = usage.count_today(entries, engine, now)
+            item[name] = {"limit": limit, "used": used, "left": max(limit - used, 0)}
+        if item:
+            status[engine] = item
+    return status
+
+
+def _fmt(value) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, float):
+        return f"{value:.4f}".rstrip("0").rstrip(".") if value else "0"
+    return str(value)
+
+
+def _usage_table(rows) -> list[str]:
+    head = ["engine", "model", "calls", "ok", "failed", "in tokens", "out tokens",
+            "cost USD", "credits"]
+    body = [[_fmt(r["engine"]), _fmt(r["model"]), _fmt(r["calls"]), _fmt(r["ok"]),
+             _fmt(r["failed"]), _fmt(r["input_tokens"]), _fmt(r["output_tokens"]),
+             _fmt(r["cost_usd"]), _fmt(r["credits"])] for r in rows]
+    widths = [max(len(row[i]) for row in [head] + body) for i in range(len(head))]
+    out = []
+    for row in [head] + body:
+        out.append("  ".join(c.ljust(w) if i < 2 else c.rjust(w)
+                             for i, (c, w) in enumerate(zip(row, widths))).rstrip())
+    return out
+
+
+_WINDOW_TITLES = {"5h": "last 5 hours", "today": "today (local day)",
+                  "7d": "last 7 days", "all": "all time"}
+
+
+def _usage(args) -> int:
+    entries = usage.read_entries()
+    now = usage._now()
+    summary = usage.summary(entries, now=now, engine=args.engine)
+    limits = _limit_status(entries, now, args.engine)
+    path = usage.ledger_path()
+    if args.json:
+        print(json.dumps({"ledger": str(path), "summary": summary, "limits": limits,
+                          "note": usage.NOTE}, indent=2, ensure_ascii=False))
+        return 0
+    print(f"ledger: {path}")
+    if not summary["all"]:
+        print("no calls recorded yet")
+    else:
+        for window in usage.WINDOWS:
+            print()
+            print(f"{_WINDOW_TITLES[window]}:")
+            if summary[window]:
+                for line in _usage_table(summary[window]):
+                    print("  " + line)
+            else:
+                print("  no calls")
+    if limits:
+        print()
+        print("limits:")
+        for engine, item in sorted(limits.items()):
+            parts = [f"{name}: {v['used']} of {v['limit']} used ({v['left']} left)"
+                     for name, v in item.items()]
+            print(f"  {engine}  " + "   ".join(parts))
+    print()
+    print(usage.NOTE)
+    return 0
+
+
+def _add_usage(subparsers) -> None:
+    p = subparsers.add_parser(
+        "usage", help="show what text-judge has spent, and the remaining calls",
+        description="Show the calls recorded in the user-wide ledger, per window, "
+                    "and how many calls are left under each configured limit. "
+                    "The figures count text-judge's own calls only.")
+    p.add_argument("--engine", help="show only this engine")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_usage)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="text_judge",
@@ -157,6 +249,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     _add_fetch_delitos(subparsers)
     _add_config(subparsers)
+    _add_usage(subparsers)
     return parser
 
 
