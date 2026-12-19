@@ -1119,3 +1119,291 @@ def test_init_command_hides_pause_and_limits_behind_advanced():
     assert "only with `--advanced`: `pause <seconds>`" in body
     assert "CLI config set" in body
     assert "/text-judge:init --advanced" in body
+
+
+# --- sample and agreement -------------------------------------------------------------
+
+AG_LABELS = ["economia", "salud", "otro"]
+AG_CODES = {"economia": "1", "salud": "2", "otro": "3"}
+
+
+def ag_rubric(tmp_path):
+    path = tmp_path / "ag_rubric.json"
+    path.write_text(json.dumps({
+        "name": "tema", "labels": AG_LABELS, "negative": "otro", "verdict_key": "V",
+        "formulations": ["{text} 1", "{text} 2", "{text} 3"]}), encoding="utf-8")
+    return path
+
+
+def model_label(i):
+    return AG_LABELS[i % 3]
+
+
+def ag_setup(tmp_path, n=60, id_prefix=None):
+    """A survey CSV, its results (ids = row numbers or folios) and the rubric."""
+    ids = [f"{id_prefix}{i}" if id_prefix else i for i in range(1, n + 1)]
+    lines = ["folio,respuesta,codigo,otro_codigo"]
+    for i in range(1, n + 1):
+        human = model_label(i) if i % 5 else AG_LABELS[(i + 1) % 3]
+        second = model_label(i) if i % 4 else AG_LABELS[(i + 2) % 3]
+        lines.append(f"F{i},MENSAJE numero {i},{AG_CODES[human]},{second}")
+    (tmp_path / "d.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    rows = []
+    for ident, i in zip(ids, range(1, n + 1)):
+        for f in (1, 2, 3):
+            label = model_label(i)
+            if i % 10 == 0 and f == 3:
+                label = "otro" if label != "otro" else "salud"
+            rows.append({"id": ident, "formulation": f, "label": label, "engine": "claude",
+                         "model": "haiku", "model_id": "m-1", "rubric": "tema"})
+    results = tmp_path / "r.jsonl"
+    results.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return ag_rubric(tmp_path), results
+
+
+def read_csv_rows(path):
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        return list(_csv.DictReader(fh))
+
+
+def sample_argv(tmp_path, rubric, results, *extra):
+    return ["sample", str(results), "--input", str(tmp_path / "d.csv"),
+            "--text-column", "respuesta", "--rubric", str(rubric),
+            "--out", str(tmp_path / "validation.csv"), *extra]
+
+
+def test_sample_end_to_end(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path)
+    assert cli.main(sample_argv(tmp_path, rubric, results, "--n", "30",
+                                "--minimum", "5")) == 0
+    out = capsys.readouterr().out
+    rows = read_csv_rows(tmp_path / "validation.csv")
+    assert list(rows[0]) == ["tj_id", "text", "human_label"]
+    assert len(rows) == 30 and len({r["tj_id"] for r in rows}) == 30
+    assert all(r["human_label"] == "" for r in rows)
+    assert all(r["text"] == f"MENSAJE numero {r['tj_id']}" for r in rows)
+    raw = (tmp_path / "validation.csv").read_text(encoding="utf-8-sig")
+    assert "tj_label" not in raw and "votes" not in raw
+    assert "fill human_label with one of: economia, salud, otro (leave it empty to skip a text)" in out
+    assert "the model's labels are not in this file, so the coding is blind" in out
+    assert "  economia: " in out and "wrote 30 texts" in out
+    # the same seed gives the same file; another seed another sample
+    first = (tmp_path / "validation.csv").read_bytes()
+    assert cli.main(sample_argv(tmp_path, rubric, results, "--n", "30", "--minimum", "5",
+                                "--force")) == 0
+    assert (tmp_path / "validation.csv").read_bytes() == first
+    cli.main(sample_argv(tmp_path, rubric, results, "--n", "30", "--minimum", "5",
+                         "--force", "--seed", "3"))
+    assert (tmp_path / "validation.csv").read_bytes() != first
+
+
+def test_sample_refuses_to_overwrite(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path)
+    (tmp_path / "validation.csv").write_text("coded by hand")
+    assert cli.main(sample_argv(tmp_path, rubric, results)) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert (tmp_path / "validation.csv").read_text() == "coded by hand"
+
+
+def test_sample_takes_n_up_to_the_available_texts(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path, n=12)
+    assert cli.main(sample_argv(tmp_path, rubric, results)) == 0
+    assert len(read_csv_rows(tmp_path / "validation.csv")) == 12
+
+
+def pilot_dir_with(tmp_path, ids_by_file):
+    d = tmp_path / "pilots"
+    d.mkdir(exist_ok=True)
+    for name, ids in ids_by_file.items():
+        (d / name).write_text("".join(
+            json.dumps({"id": i, "formulation": 1, "label": "otro"}) + "\n" for i in ids))
+    return d
+
+
+def test_sample_excludes_pilot_texts_of_every_version(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path, n=30)
+    d = pilot_dir_with(tmp_path, {"pilot-aaa.jsonl": range(1, 11),
+                                  "pilot-bbb.jsonl": range(11, 16)})
+    assert cli.main(sample_argv(tmp_path, rubric, results, "--n", "30",
+                                "--exclude-pilot", str(d))) == 0
+    out = capsys.readouterr().out
+    assert "excluded 15 pilot texts" in out
+    picked = {int(r["tj_id"]) for r in read_csv_rows(tmp_path / "validation.csv")}
+    assert picked == set(range(16, 31))
+
+
+def test_sample_pilot_directory_problems(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path, n=12)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert cli.main(sample_argv(tmp_path, rubric, results, "--exclude-pilot", str(empty))) == 0
+    assert f"note: no pilot files in {empty}" in capsys.readouterr().out
+    assert cli.main(sample_argv(tmp_path, rubric, results, "--force", "--exclude-pilot",
+                                str(tmp_path / "none"))) == 2
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_sample_counts_incomplete_texts(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path, n=12)
+    with open(results, "a") as fh:
+        fh.write(json.dumps({"id": 99, "formulation": 1, "label": "otro", "engine": "claude",
+                             "model": "haiku", "model_id": "m-1"}) + "\n")
+    assert cli.main(sample_argv(tmp_path, rubric, results)) == 0
+    assert "1 texts do not have all 3 labels yet" in capsys.readouterr().out
+
+
+def agreement_argv(tmp_path, rubric, results, *extra):
+    return ["agreement", str(results), "--rubric", str(rubric), *extra]
+
+
+def test_agreement_with_a_filled_sample(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path)
+    cli.main(sample_argv(tmp_path, rubric, results, "--n", "40", "--minimum", "5"))
+    capsys.readouterr()
+    rows = read_csv_rows(tmp_path / "validation.csv")
+    for r in rows:
+        i = int(r["tj_id"])
+        r["human_label"] = model_label(i) if i % 5 else AG_LABELS[(i + 1) % 3]
+    rows[0]["human_label"] = ""                         # skipped
+    export_module = cli.export
+    export_module.write_csv(tmp_path / "filled.csv", ["tj_id", "text", "human_label"], rows)
+    assert cli.main(agreement_argv(tmp_path, rubric, results, "--human",
+                                   str(tmp_path / "filled.csv"))) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "ids from column tj_id"
+    assert "texts compared: 39" in out and "column human_label: 1 empty cells skipped" in out
+    assert "human_label: n = 39" in out
+    for head in ("raw agreement  ", "Cohen's kappa  ", "Krippendorff's alpha (model and 1 "
+                 "human column, n = 39)  ", "consistency of the formulations (n = 39)  "):
+        assert head in out
+    assert "In plain words:" in out and "of the instruction gave the same label" in out
+    assert "Landis & Koch" in out and "conventions, not statistical tests" in out
+    import re
+    assert re.search(r"\d\.\d{4} \[-?\d\.\d{4}, -?\d\.\d{4}\]", out)
+
+
+def run_agreement_json(tmp_path, capsys, *argv):
+    assert cli.main(list(argv)) == 0
+    out = capsys.readouterr().out
+    return json.loads(out[out.index("{"):]), out
+
+
+def test_agreement_on_the_original_file_matches_the_sample_file(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path)
+    maps = ["--map", "1=economia", "--map", "2=salud", "--map", "3=otro"]
+    original, out = run_agreement_json(
+        tmp_path, capsys, *agreement_argv(
+            tmp_path, rubric, results, "--human", str(tmp_path / "d.csv"),
+            "--human-column", "codigo", *maps, "--json"))
+    assert out.startswith("ids are row numbers\nids are row numbers: this must be the same "
+                          "file, unedited, that predict read\n")
+    assert original["id_source"] == "ids are row numbers" and original["texts"] == 60
+    # the same labels as a sample file with tj_id
+    rows = [{"tj_id": str(i), "text": "x",
+             "human_label": model_label(i) if i % 5 else AG_LABELS[(i + 1) % 3]}
+            for i in range(1, 61)]
+    cli.export.write_csv(tmp_path / "filled.csv", ["tj_id", "text", "human_label"], rows)
+    sample_based, _ = run_agreement_json(
+        tmp_path, capsys, *agreement_argv(tmp_path, rubric, results, "--human",
+                                          str(tmp_path / "filled.csv"), "--json"))
+    assert original["columns"]["codigo"] == sample_based["columns"]["human_label"]
+    assert original["alpha"] == sample_based["alpha"]
+    assert original["consistency"] == sample_based["consistency"]
+    assert original["consistency"]["value"] == pytest.approx(54 / 60)
+    assert original["columns"]["codigo"]["raw_agreement"]["value"] == pytest.approx(48 / 60)
+
+
+def test_agreement_with_an_id_column(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path, id_prefix="F")
+    data, out = run_agreement_json(
+        tmp_path, capsys, *agreement_argv(
+            tmp_path, rubric, results, "--human", str(tmp_path / "d.csv"),
+            "--human-column", "codigo", "--id-column", "folio", "--map", "1=economia",
+            "--map", "2=salud", "--map", "3=otro", "--json"))
+    assert data["id_source"] == "ids from column folio" and data["texts"] == 60
+    assert "ids are row numbers" not in out
+
+
+def test_agreement_two_human_columns_and_pilot_exclusion(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path)
+    d = pilot_dir_with(tmp_path, {"pilot-aaa.jsonl": range(1, 11)})
+    maps = ["--map", "1=economia", "--map", "2=salud", "--map", "3=otro"]
+    argv = agreement_argv(tmp_path, rubric, results, "--human", str(tmp_path / "d.csv"),
+                          "--human-column", "codigo", "--human-column", "otro_codigo",
+                          *maps, "--exclude-pilot", str(d))
+    assert cli.main(argv) == 0
+    out = capsys.readouterr().out
+    assert "excluded 10 pilot texts" in out and "texts compared: 50" in out
+    assert "codigo: n = 50" in out and "otro_codigo: n = 50" in out
+    assert "Krippendorff's alpha (humans only, n = 50)" in out
+    assert out.count("Cohen's kappa  ") == 2
+    data, _ = run_agreement_json(tmp_path, capsys, *argv, "--json")
+    assert data["excluded_pilot"] == 10 and data["texts"] == 50
+    assert data["alpha_humans"]["n"] == 50 and set(data["columns"]) == {"codigo", "otro_codigo"}
+    assert data["skipped_empty"] == {"codigo": 0, "otro_codigo": 0}
+    assert data["without_model_vote"] == {"codigo": 0, "otro_codigo": 0}
+
+
+def test_agreement_without_model_vote_and_empty_cells(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path, n=10)
+    text = (tmp_path / "d.csv").read_text(encoding="utf-8")
+    text += "F11,extra,2,1\nF12,otro texto,,3\n"
+    (tmp_path / "d.csv").write_text(text, encoding="utf-8")
+    data, _ = run_agreement_json(
+        tmp_path, capsys, *agreement_argv(
+            tmp_path, rubric, results, "--human", str(tmp_path / "d.csv"),
+            "--human-column", "codigo", "--map", "1=economia", "--map", "2=salud",
+            "--map", "3=otro", "--json"))
+    assert data["texts"] == 10
+    assert data["without_model_vote"] == {"codigo": 1}    # row 11 has a code but no votes
+    assert data["skipped_empty"] == {"codigo": 1}
+
+
+def test_agreement_labels_are_case_insensitive(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path, n=9)
+    lines = ["tj_id,human_label"] + [f"{i},{model_label(i).capitalize()}" for i in range(1, 10)]
+    (tmp_path / "h.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    data, _ = run_agreement_json(tmp_path, capsys, *agreement_argv(
+        tmp_path, rubric, results, "--human", str(tmp_path / "h.csv"), "--json"))
+    assert data["columns"]["human_label"]["raw_agreement"]["value"] == 1.0
+
+
+def test_agreement_unknown_values_are_listed_when_few(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path)
+    assert cli.main(agreement_argv(tmp_path, rubric, results, "--human",
+                                   str(tmp_path / "d.csv"), "--human-column", "codigo")) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "column codigo has values that are not labels" in err
+    assert "'1' (" in err and "'3' (" in err
+    assert "economia, salud, otro" in err and "--map 1=economia" in err
+
+
+def test_agreement_does_not_list_free_text(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path)
+    assert cli.main(agreement_argv(tmp_path, rubric, results, "--human",
+                                   str(tmp_path / "d.csv"),
+                                   "--human-column", "respuesta")) == 2
+    err = capsys.readouterr().err
+    assert "MENSAJE" not in err
+    assert ("column respuesta has 60 distinct values that are not labels; it looks like "
+            "free text — check --human-column") in err
+
+
+def test_agreement_errors(workdir, tmp_path, capsys):
+    rubric, results = ag_setup(tmp_path, n=9)
+    human = str(tmp_path / "d.csv")
+    cases = [
+        (["--human", human], "no column 'human_label'"),
+        (["--human", human, "--human-column", "codigo", "--map", "1"], "CODE=label"),
+        (["--human", human, "--human-column", "codigo", "--map", "1=nada"], "not a label"),
+        (["--human", human, "--human-column", "codigo", "--map", "1=otro",
+          "--map", "1=salud"], "twice"),
+        (["--human", str(results)], "CSV/TSV/Excel"),
+    ]
+    for extra, match in cases:
+        assert cli.main(agreement_argv(tmp_path, rubric, results, *extra)) == 2
+        err = capsys.readouterr().err
+        assert err.startswith("error: ") and match in err, (extra, err)
+    assert "folio, respuesta, codigo, otro_codigo" in (
+        cli.main(agreement_argv(tmp_path, rubric, results, "--human", human)) and
+        capsys.readouterr().err)

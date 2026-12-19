@@ -8,9 +8,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
-from . import codebook, config, data, estimate, export, pilot, report, runner, table, usage
+from . import agreement, codebook, config, data, estimate, export, pilot, report, runner, table, usage
 from .codebook import CodebookError
 from .config import ConfigError
 from .data import DataError
@@ -461,6 +462,275 @@ def _add_estimate(subparsers) -> None:
     p.set_defaults(func=_estimate)
 
 
+def _model_votes(args, rubric):
+    """``(votes, labels_by_id, incomplete)``: the majority label of each complete text."""
+    labels_by_id = export.pick_model(report.load_results(args.results), args.model_id)
+    complete = report.complete_items(labels_by_id, rubric.k)
+    votes = {ident: report.majority([item[f] for f in range(1, rubric.k + 1)],
+                                    rubric.labels, rubric.negative)
+             for ident, item in complete.items()}
+    return votes, labels_by_id, len(labels_by_id) - len(complete)
+
+
+def _excluded_pilot(args) -> set:
+    if not args.exclude_pilot:
+        return set()
+    if not agreement.pilot_files(args.exclude_pilot):
+        print(f"note: no pilot files in {args.exclude_pilot}")
+    return agreement.pilot_ids(args.exclude_pilot)
+
+
+def _sample(args) -> int:
+    rubric = load_rubric(args.rubric)
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        raise DataError(f"{out} already exists and may hold coding; use --force to "
+                        "overwrite it")
+    if args.n < 1:
+        raise DataError("--n must be at least 1")
+    if args.minimum < 0:
+        raise DataError("--minimum must not be negative")
+    try:
+        votes, _, incomplete = _model_votes(args, rubric)
+    except OSError as exc:
+        raise DataError(f"cannot read {args.results}: {exc}") from exc
+    records = table.read_records(args.input, args.text_column, args.id_column,
+                                 args.gold_column, args.sheet)
+    text_by_id = {str(rec["id"]): rec["text"] for rec in records}
+    pilot = _excluded_pilot(args)
+    eligible = {ident: label for ident, label in votes.items()
+                if str(ident) in text_by_id}
+    if incomplete:
+        print(f"{incomplete} texts do not have all {rubric.k} labels yet and are "
+              "not eligible")
+    dropped = [ident for ident in eligible if str(ident) in pilot]
+    if args.exclude_pilot:
+        for ident in dropped:
+            del eligible[ident]
+        print(f"excluded {len(dropped)} pilot texts")
+    if not eligible:
+        raise DataError("no eligible texts: the results hold no complete text that is "
+                        "also in --input")
+    strata = {label: [i for i, v in eligible.items() if v == label]
+              for label in rubric.labels}
+    chosen = agreement.stratified_sample(strata, args.n, args.seed, args.minimum)
+    rows = [{"tj_id": str(i), "text": text_by_id[str(i)], "human_label": ""}
+            for i in chosen]
+    export.write_csv(out, ["tj_id", "text", "human_label"], rows, bom=not args.no_bom)
+    print(f"wrote {len(rows)} texts to {out}")
+    drawn = Counter(eligible[i] for i in chosen)
+    for label in rubric.labels:
+        print(f"  {label}: {drawn.get(label, 0)} of {len(strata[label])} texts")
+    print(f"fill human_label with one of: {', '.join(rubric.labels)} "
+          "(leave it empty to skip a text)")
+    print("the model's labels are not in this file, so the coding is blind")
+    return 0
+
+
+def _add_sample(subparsers) -> None:
+    p = subparsers.add_parser(
+        "sample", help="draw a blind validation sample for human coders",
+        description="Draw a stratified sample (by the model's majority vote, at "
+                    "least --minimum texts per label) and write a CSV with tj_id, "
+                    "text and an empty human_label column. The model's labels are "
+                    "not in the file, so the coding is blind.")
+    p.add_argument("results", metavar="RESULTS", help="the results file written by predict")
+    p.add_argument("--input", required=True, metavar="FILE",
+                   help="the CSV/Excel file (or JSON lines) the texts came from")
+    _add_table_args(p)
+    p.add_argument("--rubric", required=True, metavar="FILE")
+    p.add_argument("--out", required=True, metavar="FILE", help="the CSV to write")
+    p.add_argument("--n", type=int, default=150, help="texts in the sample (default 150)")
+    p.add_argument("--seed", type=int, default=0, help="seed of the draw (default 0)")
+    p.add_argument("--minimum", type=int, default=10,
+                   help="texts per label before the proportional rest (default 10)")
+    p.add_argument("--exclude-pilot", metavar="DIR",
+                   help="never pick a text that a pilot in DIR already showed")
+    p.add_argument("--model-id", metavar="ID",
+                   help="which model's labels to use when the results hold several")
+    p.add_argument("--no-bom", action="store_true", help="write UTF-8 without a BOM")
+    p.add_argument("--force", action="store_true", help="overwrite an existing --out")
+    p.set_defaults(func=_sample)
+
+
+def _figure(value, ci) -> dict:
+    return {"value": value, "ci": list(ci) if ci else None}
+
+
+def _fmt_figure(f: dict) -> str:
+    if f["value"] is None:
+        return "not defined"
+    text = f"{f['value']:.4f}"
+    if f["ci"]:
+        text += f" [{f['ci'][0]:.4f}, {f['ci'][1]:.4f}]"
+    return text
+
+
+def _paired_figures(model: list, human: list) -> dict:
+    n = len(model)
+    kappa = agreement.cohen_kappa(model, human)
+    return {
+        "n": n,
+        "raw_agreement": _figure(agreement.raw_agreement(model, human), agreement.bootstrap(
+            lambda ix: agreement.raw_agreement([model[i] for i in ix], [human[i] for i in ix]),
+            n) if n else None),
+        "kappa": _figure(kappa, agreement.bootstrap(
+            lambda ix: agreement.cohen_kappa([model[i] for i in ix], [human[i] for i in ix]),
+            n) if n else None),
+    }
+
+
+def _alpha_figure(units: list) -> dict:
+    alpha = agreement.krippendorff_alpha(units)
+    ci = (agreement.bootstrap(
+        lambda ix: agreement.krippendorff_alpha([units[i] for i in ix]), len(units))
+        if units else None)
+    return _figure(alpha, ci)
+
+
+def _agreement(args) -> int:
+    rubric = load_rubric(args.rubric)
+    if not table.is_table(args.human):
+        raise DataError("--human must be a CSV/TSV/Excel file (a filled `sample` file "
+                        "or the original data file)")
+    try:
+        votes, labels_by_id, _ = _model_votes(args, rubric)
+    except OSError as exc:
+        raise DataError(f"cannot read {args.results}: {exc}") from exc
+    tab = table.read_table(args.human, args.sheet)
+    columns = args.human_column or ["human_label"]
+    for name in columns:
+        if name not in tab.columns:
+            raise DataError(f"no column {name!r} in {tab.source}; columns: "
+                            f"{', '.join(tab.columns)}")
+    if args.id_column:
+        source = f"ids from column {args.id_column}"
+        ids = table.row_ids(tab, args.id_column)
+    elif "tj_id" in tab.columns:
+        source = "ids from column tj_id"
+        ids = table.row_ids(tab, "tj_id")
+    else:
+        source = "ids are row numbers"
+        ids = table.row_ids(tab, None)
+    print(source)
+    if source == "ids are row numbers":
+        print("ids are row numbers: this must be the same file, unedited, that "
+              "predict read")
+    ids = [str(i) for i in ids]
+    mapping = agreement.parse_map(args.map or [], rubric.labels)
+    human, problems, skipped = {}, [], {}
+    for name in columns:
+        values, unknown = agreement.human_column([row[name] for row in tab.rows],
+                                                 rubric.labels, mapping)
+        if unknown:
+            problems.append(agreement.unknown_message(name, unknown, rubric.labels))
+        skipped[name] = sum(1 for row in tab.rows if not row[name].strip())
+        human[name] = dict(zip(ids, values))
+    if problems:
+        raise DataError("; ".join(problems))
+    pilot = _excluded_pilot(args)
+    excluded = len(pilot & set(ids)) if args.exclude_pilot else 0
+    if args.exclude_pilot:
+        print(f"excluded {excluded} pilot texts")
+    model = {str(i): v for i, v in votes.items() if str(i) not in pilot}
+    labels_of = {str(i): labels_by_id[i] for i in votes}
+    without_vote = {name: sum(1 for i, v in human[name].items()
+                              if v is not None and i not in pilot and i not in model)
+                    for name in columns}
+    texts = [i for i in dict.fromkeys(ids)
+             if i in model and i not in pilot
+             and any(human[name].get(i) is not None for name in columns)]
+    if not texts:
+        raise DataError("no text has both a human label and a complete model vote")
+    result = {"id_source": source, "excluded_pilot": excluded, "skipped_empty": skipped,
+              "without_model_vote": without_vote, "texts": len(texts), "k": rubric.k,
+              "columns": {}}
+    for name in columns:
+        both = [i for i in texts if human[name].get(i) is not None]
+        result["columns"][name] = _paired_figures([model[i] for i in both],
+                                                  [human[name][i] for i in both])
+    units = [[model[i]] + [human[n][i] for n in columns if human[n].get(i) is not None]
+             for i in texts]
+    result["alpha"] = {"n": len(units), **_alpha_figure(units)}
+    result["alpha_humans"] = None
+    if len(columns) > 1:
+        h_units = [[human[n][i] for n in columns if human[n].get(i) is not None]
+                   for i in texts]
+        h_units = [u for u in h_units if len(u) >= 2]
+        result["alpha_humans"] = {"n": len(h_units), **_alpha_figure(h_units)}
+    flags = report.consistency_flags({i: labels_of[i] for i in texts}, rubric.k)
+    result["consistency"] = {"n": len(flags), **_figure(
+        sum(flags) / len(flags), report.bootstrap_ci(flags))}
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+    print(f"texts compared: {len(texts)}")
+    for name in columns:
+        if skipped[name]:
+            print(f"column {name}: {skipped[name]} empty cells skipped")
+        if without_vote[name]:
+            print(f"column {name}: {without_vote[name]} labelled texts have no complete "
+                  "model vote and are not used")
+    for name, fig in result["columns"].items():
+        print(f"{name}: n = {fig['n']}")
+        print(f"  raw agreement  {_fmt_figure(fig['raw_agreement'])}")
+        print(f"  Cohen's kappa  {_fmt_figure(fig['kappa'])}")
+    print(f"Krippendorff's alpha (model and {len(columns)} human column"
+          f"{'s' if len(columns) > 1 else ''}, n = {result['alpha']['n']})  "
+          f"{_fmt_figure(result['alpha'])}")
+    if result["alpha_humans"]:
+        print(f"Krippendorff's alpha (humans only, n = {result['alpha_humans']['n']})  "
+              f"{_fmt_figure(result['alpha_humans'])}")
+    cons = result["consistency"]
+    print(f"consistency of the formulations (n = {cons['n']})  {_fmt_figure(cons)}")
+    print()
+    print("In plain words:")
+    print(f"- In {cons['value'] * 100:.0f}% of these texts the {rubric.k} formulations "
+          "of the instruction gave the same label; when they disagree, the model is "
+          "unsure about that text.")
+    for name, fig in result["columns"].items():
+        k = fig["kappa"]["value"]
+        if k is not None:
+            print(f"- Cohen's kappa between the model and {name} is {k:.3f}: "
+                  f"{agreement.kappa_band(k)} agreement (Landis & Koch).")
+    a = result["alpha"]["value"]
+    if a is not None:
+        print(f"- Krippendorff's alpha is {a:.3f}: {agreement.alpha_band(a)} "
+              "(Krippendorff's guide).")
+    print("- Both bands are conventions, not statistical tests.")
+    return 0
+
+
+def _add_agreement(subparsers) -> None:
+    p = subparsers.add_parser(
+        "agreement", help="agreement between the model's labels and human coders",
+        description="Compare the model's majority vote with human labels: raw "
+                    "agreement, Cohen's kappa and Krippendorff's alpha, each with a "
+                    "95%% bootstrap interval, and the consistency of the "
+                    "formulations. The human labels come from a filled `sample` "
+                    "file or from a column of the original data file.")
+    p.add_argument("results", metavar="RESULTS", help="the results file written by predict")
+    p.add_argument("--rubric", required=True, metavar="FILE")
+    p.add_argument("--human", required=True, metavar="FILE",
+                   help="a CSV/TSV/Excel file with the human labels")
+    p.add_argument("--human-column", action="append", metavar="COL",
+                   help="a column with human labels; repeat for several coders "
+                        "(default human_label)")
+    p.add_argument("--id-column", metavar="NAME",
+                   help="the column with the ids (default: tj_id if present, else "
+                        "row numbers)")
+    p.add_argument("--sheet", metavar="NAME",
+                   help="the sheet of an Excel file (default: the first)")
+    p.add_argument("--map", action="append", metavar="CODE=label",
+                   help="read the human code CODE as this label; repeatable")
+    p.add_argument("--exclude-pilot", metavar="DIR",
+                   help="leave out the texts that a pilot in DIR already showed")
+    p.add_argument("--model-id", metavar="ID",
+                   help="which model's labels to use when the results hold several")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_agreement)
+
+
 def _gold_from_table(args) -> dict:
     tab = table.read_table(args.gold, args.sheet)
     if args.gold_column not in tab.columns:
@@ -788,6 +1058,8 @@ def build_parser() -> argparse.ArgumentParser:
     _add_show_rubric(subparsers)
     _add_pilot(subparsers)
     _add_estimate(subparsers)
+    _add_sample(subparsers)
+    _add_agreement(subparsers)
     return parser
 
 
