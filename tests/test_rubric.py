@@ -153,3 +153,58 @@ def test_render_text_with_braces():
 def test_missing_file_is_rubric_error(tmp_path):
     with pytest.raises(RubricError, match="nope.json"):
         load_rubric(tmp_path / "nope.json")
+
+
+# --- explanation_key (optional) -------------------------------------------------
+
+def test_explanation_key_is_absent_by_default(tmp_path):
+    assert load_rubric(write(tmp_path, valid())).explanation_key is None
+
+
+def test_explanation_key_is_accepted(tmp_path):
+    data = valid()
+    data["explanation_key"] = "Explanation"
+    assert load_rubric(write(tmp_path, data)).explanation_key == "Explanation"
+
+
+@pytest.mark.parametrize("value", ["", "  ", 3, None, ["x"]])
+def test_explanation_key_must_be_a_non_empty_string(tmp_path, value):
+    data = valid()
+    data["explanation_key"] = value
+    with pytest.raises(RubricError, match="'explanation_key' must be a non-empty string"):
+        load_rubric(write(tmp_path, data))
+
+
+def test_other_unknown_keys_are_still_rejected(tmp_path):
+    data = valid()
+    data["explanation_key"] = "E"
+    data["colour"] = "red"
+    with pytest.raises(RubricError, match="unexpected keys: colour"):
+        load_rubric(write(tmp_path, data))
+
+
+# --- rubric_digest ----------------------------------------------------------------
+
+from text_judge.rubric import rubric_digest  # noqa: E402
+
+
+def test_rubric_digest_is_stable_and_short(tmp_path):
+    a = load_rubric(write(tmp_path, valid()))
+    b = load_rubric(write(tmp_path, valid()))
+    assert rubric_digest(a) == rubric_digest(b)
+    assert len(rubric_digest(a)) == 12
+    int(rubric_digest(a), 16)
+
+
+def test_rubric_digest_changes_with_the_content(tmp_path):
+    base = rubric_digest(load_rubric(write(tmp_path, valid())))
+    for change in ({"formulations": ["x {text} y", "y {text} z"]},
+                   {"name": "toy2"}, {"negative": "a"}, {"verdict_key": "Other"},
+                   {"explanation_key": "Why"}, {"labels": ["a", "b", "c"]}):
+        data = valid()
+        data.update(change)
+        assert rubric_digest(load_rubric(write(tmp_path, data))) != base, change
+
+
+def test_delitos_has_the_spanish_explanation_key():
+    assert load_rubric(DELITOS).explanation_key == "Explicación breve"

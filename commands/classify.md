@@ -22,6 +22,8 @@ Label the texts of a JSON-lines file (`id`, `text`) with a rubric. The CLI does 
    - `4`: too many calls failed in a row; check the host CLI, then re-run.
    - `5`: a configured call limit was reached; see `usage`, or wait for the window to free up.
 
-3. Never label a text yourself in this conversation, and never read the input texts into it: only the CLI labels them. Report the final lines of its output (progress, `complete:`/`incomplete:`, `this run:`).
+3. For long inputs (thousands of texts, hours of calls), run it in the background instead: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python3 -m text_judge start <the same predict arguments>` (without `--max-calls`, `--max-seconds` or `--keep-responses`). It returns at once with a job id, keeps going until the results are complete, and waits and resumes by itself after rate limits or call limits. Follow it with `/text-judge:status`. The `--max-seconds` loop above remains the alternative when a background job is not wanted.
 
-4. If the CLI says no model is configured, point the user to `/text-judge:init`.
+4. Never label a text yourself in this conversation, and never read the input texts into it: only the CLI labels them. Report the final lines of its output (progress, `complete:`/`incomplete:`, `this run:`).
+
+5. If the CLI says no model is configured, point the user to `/text-judge:init`.

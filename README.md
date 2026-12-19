@@ -112,7 +112,10 @@ same command until it prints `complete:`.
 Every text is sent to the model provider behind the engine you chose; `predict`
 says so on the first run of a results file. The results file stores **labels
 only** (no text, no response). `--keep-responses FILE` is an explicit opt-in
-that also saves the raw replies, for debugging.
+that also saves the raw replies, for debugging. The full statement, with what
+is stored where and a paragraph for an ethics committee, is in
+[docs/privacy.md](docs/privacy.md); `privacy` prints it with the real paths of
+your computer.
 
 ### Example: the Delitos test set
 
@@ -133,9 +136,11 @@ half hours with `haiku`; repeat the `predict` command until it prints
 `complete: 1080/1080 pairs`. The numbers of such a run are in
 [docs/replication/delitos-claude-haiku.md](docs/replication/delitos-claude-haiku.md).
 
-To label your own texts, give `predict --input FILE` a JSON-lines file with
-`id` and `text` (and `gold`, optionally, for `report --gold FILE`), and your own
-rubric file; in Claude Code, `/text-judge:classify` runs `predict` for you.
+To label your own texts, give `predict --input FILE` a CSV, TSV or Excel file
+(with `--text-column`; see Stage 2 below) or a JSON-lines file with `id` and
+`text` (and `gold`, optionally, for `report --gold FILE`), and your own rubric
+file; in Claude Code, `/text-judge:classify` runs `predict` for you, and
+`/text-judge:label FILE` guides the whole job (Stage 2 below).
 
 ### Copilot CLI
 
@@ -223,6 +228,72 @@ The corpus and the reference labels come from the public release `datos-v1` of
 [INGEOTEC/AprendizajeComputacional](https://github.com/INGEOTEC/AprendizajeComputacional).
 They are downloaded once into `~/.cache/text-judge` (or `$TEXT_JUDGE_CACHE`),
 outside this repository, and are never committed; neither are results files.
+
+## Stage 2: label your own data
+
+Stage 2 takes a researcher's own table (CSV, TSV or Excel) and a codebook in
+prose to a labelled table, without chaining commands by hand. In the host
+(`/text-judge:label` in Claude Code and Copilot CLI, `/text-judge/label` in
+opencode) the whole path is one command.
+
+**A walkthrough.** You have `encuesta.csv`: 5,000 open answers of a survey and
+a codebook with four categories.
+
+1. Run `/text-judge:label encuesta.csv`. It looks at the columns (never at the
+   contents) and asks which one holds the texts and which one the ids.
+2. It turns your codebook into a rubric: you paste the task and the categories
+   with your own wording, it writes `codebook.json`, and `define` produces
+   three formulations that differ only in the order of the criteria. You
+   approve the first one.
+3. It runs a **pilot**: 25 texts labelled with the reason for every label. You
+   read the table and either continue or adjust the codebook.
+4. It **estimates** the calls, time, tokens and cost from the pilot, and asks
+   before starting.
+5. It starts the full run **in the background**: you can close the
+   conversation. `/text-judge:status` shows the progress, and the job waits and
+   resumes by itself after rate limits and call limits.
+6. Run `/text-judge:label encuesta.csv` again when it has finished: you get
+   `encuesta-labelled.csv` (your table plus the `tj_` columns), the review queue
+   (the texts where the three versions of the instruction disagreed, most split
+   first) and a summary of the labels and the consistency.
+7. Optionally, validate: a blind sample for you to code by hand, or the human
+   codes you already have in a column, and then Cohen's kappa and
+   Krippendorff's alpha with their intervals. The pilot texts are always left
+   out, because they helped tune the rubric.
+
+**The subcommands** (`python3 -m text_judge <name> --help`):
+
+| subcommand | what it does |
+|---|---|
+| `columns FILE` | rows, per-column statistics (no contents), the suggested text column and the sheets |
+| `define SPEC --out RUBRIC` | a codebook spec to a rubric with k formulations |
+| `show-rubric RUBRIC` | print a formulation of a rubric |
+| `pilot --input F --rubric R` | label about 25 texts with explanations and print them |
+| `estimate --input F --rubric R --pilot-dir D` | calls, time, tokens and cost of the full run |
+| `start` / `status [JOB]` / `stop JOB` | run `predict` in the background, follow it, stop it |
+| `export RESULTS --input F --rubric R --out CSV` | your table plus the `tj_` columns |
+| `review RESULTS --input F --rubric R --out CSV` | the texts where the formulations disagree, most split first |
+| `report RESULTS --rubric R` | label proportions, unk rate and consistency |
+| `sample RESULTS ...` | a blind stratified sample to code by hand |
+| `agreement RESULTS --rubric R --human F` | kappa and alpha against human codes, with bootstrap intervals |
+| `privacy` | where the texts go and what is stored, with the real paths |
+
+**The workspace.** Everything about one dataset goes next to the input file, in
+`<input stem>-text-judge/`:
+
+| file | what it is |
+|---|---|
+| `codebook.json`, `rubric.json` | your codebook and the rubric made from it |
+| `pilot/` | the pilot's results, table and summary |
+| `results.jsonl` | the labels of the full run (no texts) |
+| `<stem>-labelled.csv` | your table with the `tj_` columns |
+| `<stem>-review.csv` | the review queue |
+| `validation.csv` | the blind sample to code by hand |
+
+The labelled, review, sample and pilot files contain your texts: keep them like
+the original data. text-judge does not anonymise. What is sent where and what is
+stored is in [docs/privacy.md](docs/privacy.md), including a paragraph for an
+ethics committee; `privacy` prints it with your own paths.
 
 ## License
 

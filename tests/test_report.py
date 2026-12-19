@@ -10,7 +10,7 @@ from text_judge.data import DataError, cache_dir
 from text_judge.report import (bootstrap_ci, complete_items, consistency_flags, evaluate,
                                fetch_reference, load_reference, load_results, macro_f1,
                                macro_recall, majority, proportions, unk_rate)
-from text_judge.rubric import load_rubric
+from text_judge.rubric import Rubric, load_rubric
 
 RUBRIC = load_rubric(Path(__file__).resolve().parent.parent / "examples" / "delitos" / "rubric.json")
 LABELS = RUBRIC.labels
@@ -216,3 +216,47 @@ def test_build_no_results(tmp_path):
     p.write_text("\n")
     with pytest.raises(DataError, match="no results in"):
         report.build(p, RUBRIC, None)
+
+
+# --- three labels (multi-class) ---------------------------------------------------
+
+THREE = Rubric(name="three", labels=("a", "b", "c"), negative="c", verdict_key="V",
+               formulations=("{text}", "{text}", "{text}"))
+
+
+@pytest.mark.parametrize("votes, expected", [
+    (["a", "a", "b"], "a"),
+    (["b", "c", "b"], "b"),
+    (["a", "b", "c"], "c"),          # no strict majority: the fallback
+    (["a", "b", U], "c"),
+    (["b", U, U], "c"),
+    (["c", "c", "a"], "c"),
+])
+def test_majority_three_labels(votes, expected):
+    assert majority(votes, ("a", "b", "c"), "c") == expected
+
+
+def test_proportions_three_labels():
+    by_id = {0: {1: "a", 2: "b", 3: "c"}, 1: {1: "a", 2: U, 3: "c"}}
+    p = proportions(by_id, 3, THREE.labels)
+    assert p[1] == {"a": 1.0, "b": 0.0, "c": 0.0, U: 0.0}
+    assert p[2] == {"a": 0.0, "b": 0.5, "c": 0.0, U: 0.5}
+
+
+def test_evaluate_and_format_three_labels():
+    by_id = {
+        0: {1: "a", 2: "a", 3: "a"},
+        1: {1: "b", 2: "b", 3: "c"},
+        2: {1: "c", 2: "c", 3: "c"},
+        3: {1: "a", 2: "b", 3: "c"},
+    }
+    gold = {0: "a", 1: "b", 2: "c", 3: "a"}
+    e = evaluate(by_id, THREE, gold)
+    assert e["consistency"] == pytest.approx(0.5)
+    # votes a, b, c, c -> recall a 1/2, b 1/1, c 1/1
+    assert e["macro_recall"] == pytest.approx((0.5 + 1 + 1) / 3)
+    assert e["n_scored"] == 4
+    entry = {"engine": "x", "model_id": "m", **e}
+    text = report.format_text({"results": [entry], "reference": []}, THREE)
+    assert "formulation 1: a 0.5000  b 0.2500  c 0.2500  unk 0.0000" in text
+    assert "majority vote: macro-recall" in text

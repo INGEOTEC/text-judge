@@ -15,7 +15,7 @@ from pathlib import Path
 
 from text_judge import usage
 from text_judge.engines import Engine, EngineError, EngineMissing, RateLimited
-from text_judge.parse import extract_label
+from text_judge.parse import extract_explanation, extract_label
 from text_judge.rubric import UNK, render
 
 EXIT_OK = 0              # complete, or a budget (--max-calls/--max-seconds) was used up
@@ -89,7 +89,7 @@ def cost_path(out) -> Path:
 
 def predict(records, rubric, engine, out, *, settings, max_calls=None,
             max_seconds=None, keep_responses=None, sleep=None, clock=None,
-            log=None) -> int:
+            log=None, explain=False, stats=None) -> int:
     """Label every (record, formulation) pair not yet in ``out``; return an exit code.
 
     ``sleep``, ``clock`` and ``log`` default to ``time.sleep``,
@@ -98,6 +98,11 @@ def predict(records, rubric, engine, out, *, settings, max_calls=None,
     For engines that can read the account balance (``account_snapshot``), the
     balance before and after the invocation is saved in ``<out>.cost.jsonl``,
     whatever the exit code. Other engines are unaffected.
+
+    With ``explain`` each result line also holds the one-sentence explanation
+    read from the reply (never the reply itself). When ``stats`` is a dict it is
+    filled with the calls made, the pairs written, the seconds spent inside
+    ``engine.judge`` and the token, cost and credit sums.
     """
     log = log or print
     done = load_done(out)
@@ -107,14 +112,14 @@ def predict(records, rubric, engine, out, *, settings, max_calls=None,
         return _predict(records, rubric, engine, out, settings=settings,
                         max_calls=max_calls, max_seconds=max_seconds,
                         keep_responses=keep_responses, sleep=sleep, clock=clock,
-                        log=log, tally={})
+                        log=log, tally={}, explain=explain, stats=stats)
     tally: dict = {}
     start = _snapshot(engine)
     try:
         return _predict(records, rubric, engine, out, settings=settings,
                         max_calls=max_calls, max_seconds=max_seconds,
                         keep_responses=keep_responses, sleep=sleep, clock=clock,
-                        log=log, tally=tally)
+                        log=log, tally=tally, explain=explain, stats=stats)
     finally:
         end = _snapshot(engine)
         _save_cost(engine, out, start, end, tally, log)
@@ -153,8 +158,15 @@ def _save_cost(engine, out, start, end, tally, log) -> None:
             f"({_fmt(start['remaining'])} → {_fmt(end['remaining'])} remaining)")
 
 
+def _empty_stats() -> dict:
+    return {"calls": 0, "written": 0, "call_seconds": 0.0, "elapsed_seconds": 0.0,
+            "input_tokens": None, "output_tokens": None, "cost_usd": None,
+            "credits": None}
+
+
 def _predict(records, rubric, engine, out, *, settings, max_calls, max_seconds,
-             keep_responses, sleep, clock, log, tally) -> int:
+             keep_responses, sleep, clock, log, tally, explain=False,
+             stats=None) -> int:
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
     log = log or print
@@ -165,12 +177,15 @@ def _predict(records, rubric, engine, out, *, settings, max_calls, max_seconds,
     work = [(rec, k) for k in range(1, rubric.k + 1) for rec in records
             if (rec["id"], k) not in done]
     if not work:
+        if stats is not None:
+            stats.update(_empty_stats())
         log(f"complete: {total}/{total} pairs")
         return EXIT_OK
 
     if not out.exists() or out.stat().st_size == 0:
         log(f"note: each text is sent to the model provider behind "
-            f"{engine.name} ({engine.model}).")
+            f"{engine.name} ({engine.model}); run `privacy` for what is stored "
+            "and where.")
 
     # A run killed mid-write leaves a last line without a newline; end it, so the
     # next result is not glued to the garbage and lost.
@@ -201,101 +216,126 @@ def _predict(records, rubric, engine, out, *, settings, max_calls, max_seconds,
         return ((max_calls is not None and calls >= max_calls)
                 or (max_seconds is not None and clock() - start >= max_seconds))
 
-    stop = False
-    backed_off = False   # the previous step was a backoff, which is its own wait
-    for rec, k in work:
-        attempts = 0
-        while True:
-            # (a) budgets
-            if over_budget():
-                stop, code = True, EXIT_OK
-                break
-            # (b) limits
-            hit = usage.check_limits(settings.engine, settings.limits)
-            if hit is not None:
-                log(hit.message())
-                stop, code = True, EXIT_LIMIT
-                break
-            # (c) the call, after the pause
-            if calls > 0 and not backed_off:
-                sleep(settings.pause)
-            backed_off = False
-            calls += 1
-            tally["calls"] = calls
-            attempts += 1
-            try:
-                reply = engine.judge(render(rubric, k, rec["text"]))
-            except EngineMissing as exc:
-                log(f"error: {exc}")
-                return EXIT_ERROR
-            except RateLimited:
-                usage.record(engine.name, engine.model, error="rate_limited")
-                rl += 1
-                if rl > len(BACKOFF):
-                    log(f"rate limited {len(BACKOFF) + 1} times in a row; stopping. "
-                        "Re-run the same command to resume.")
-                    stop, code = True, EXIT_RATE_LIMITED
+    call_seconds = 0.0
+
+    def timed_judge(prompt):
+        # The time inside the engine only: the pause between calls is not counted,
+        # and a failed call is.
+        nonlocal call_seconds
+        t0 = clock()
+        try:
+            return engine.judge(prompt)
+        finally:
+            call_seconds += clock() - t0
+
+    try:
+        stop = False
+        backed_off = False   # the previous step was a backoff, which is its own wait
+        for rec, k in work:
+            attempts = 0
+            while True:
+                # (a) budgets
+                if over_budget():
+                    stop, code = True, EXIT_OK
                     break
-                wait = BACKOFF[rl - 1]
-                if max_seconds is not None and clock() - start + wait >= max_seconds:
-                    log(f"rate limited; the {wait} s backoff would pass --max-seconds; "
-                        "stopping. Re-run the same command to resume.")
-                    stop, code = True, EXIT_RATE_LIMITED
+                # (b) limits
+                hit = usage.check_limits(settings.engine, settings.limits)
+                if hit is not None:
+                    log(hit.message())
+                    stop, code = True, EXIT_LIMIT
                     break
-                log(f"rate limited; waiting {wait} s")
-                sleep(wait)
-                backed_off = True
-                attempts -= 1   # a refusal is not a failed attempt of the pair
-                continue
-            except EngineError as exc:
-                usage.record(engine.name, engine.model, error="engine_error")
-                if attempts < MAX_ATTEMPTS:
-                    log(f"engine error (attempt {attempts} of {MAX_ATTEMPTS}): {exc}")
+                # (c) the call, after the pause
+                if calls > 0 and not backed_off:
+                    sleep(settings.pause)
+                backed_off = False
+                calls += 1
+                tally["calls"] = calls
+                attempts += 1
+                try:
+                    reply = timed_judge(render(rubric, k, rec["text"]))
+                except EngineMissing as exc:
+                    log(f"error: {exc}")
+                    return EXIT_ERROR
+                except RateLimited:
+                    usage.record(engine.name, engine.model, error="rate_limited")
+                    rl += 1
+                    if rl > len(BACKOFF):
+                        log(f"rate limited {len(BACKOFF) + 1} times in a row; stopping. "
+                            "Re-run the same command to resume.")
+                        stop, code = True, EXIT_RATE_LIMITED
+                        break
+                    wait = BACKOFF[rl - 1]
+                    if max_seconds is not None and clock() - start + wait >= max_seconds:
+                        log(f"rate limited; the {wait} s backoff would pass --max-seconds; "
+                            "stopping. Re-run the same command to resume.")
+                        stop, code = True, EXIT_RATE_LIMITED
+                        break
+                    log(f"rate limited; waiting {wait} s")
+                    sleep(wait)
+                    backed_off = True
+                    attempts -= 1   # a refusal is not a failed attempt of the pair
                     continue
-                failed_pairs += 1
-                log(f"engine error; skipping id {rec['id']} formulation {k} "
-                    f"(it is retried on the next run): {exc}")
-                if failed_pairs >= MAX_FAILED_PAIRS:
-                    log(f"{MAX_FAILED_PAIRS} pairs failed in a row; stopping. "
-                        "Re-run the same command to resume.")
-                    stop, code = True, EXIT_ENGINE_FAILING
+                except EngineError as exc:
+                    usage.record(engine.name, engine.model, error="engine_error")
+                    if attempts < MAX_ATTEMPTS:
+                        log(f"engine error (attempt {attempts} of {MAX_ATTEMPTS}): {exc}")
+                        continue
+                    failed_pairs += 1
+                    log(f"engine error; skipping id {rec['id']} formulation {k} "
+                        f"(it is retried on the next run): {exc}")
+                    if failed_pairs >= MAX_FAILED_PAIRS:
+                        log(f"{MAX_FAILED_PAIRS} pairs failed in a row; stopping. "
+                            "Re-run the same command to resume.")
+                        stop, code = True, EXIT_ENGINE_FAILING
+                    break
+
+                # (d) the ledger, (e) the result
+                usage.record(engine.name, engine.model, reply=reply)
+                label = extract_label(reply.text, rubric)
+                line = {
+                    "id": rec["id"], "formulation": k, "label": label,
+                    "engine": engine.name, "model": engine.model,
+                    "model_id": reply.model_id, "rubric": rubric.name,
+                    "time": _now_utc(),
+                }
+                if explain:
+                    # Only the sentence is kept, never the reply.
+                    line["explanation"] = extract_explanation(reply.text, rubric)
+                _append(out, line)
+                if keep_responses:
+                    _append(keep_responses, {"id": rec["id"], "formulation": k,
+                                             "response": reply.text})
+                for field in sums:
+                    value = getattr(reply, field)
+                    if value is not None:
+                        sums[field] = (sums[field] or 0) + value
+                written += 1
+                tally["written"] = written
+                unk += label == UNK
+                rl = failed_pairs = 0
+                break
+            if calls and calls % PROGRESS_EVERY == 0 and not stop:
+                progress()
+            if stop:
                 break
 
-            # (d) the ledger, (e) the result
-            usage.record(engine.name, engine.model, reply=reply)
-            label = extract_label(reply.text, rubric)
-            _append(out, {
-                "id": rec["id"], "formulation": k, "label": label,
-                "engine": engine.name, "model": engine.model,
-                "model_id": reply.model_id, "rubric": rubric.name,
-                "time": _now_utc(),
-            })
-            if keep_responses:
-                _append(keep_responses, {"id": rec["id"], "formulation": k,
-                                         "response": reply.text})
-            for field in sums:
-                value = getattr(reply, field)
-                if value is not None:
-                    sums[field] = (sums[field] or 0) + value
-            written += 1
-            tally["written"] = written
-            unk += label == UNK
-            rl = failed_pairs = 0
-            break
-        if calls and calls % PROGRESS_EVERY == 0 and not stop:
+        # The end, always
+        if calls % PROGRESS_EVERY != 0 or stop:
             progress()
-        if stop:
-            break
-
-    # The end, always
-    if calls % PROGRESS_EVERY != 0 or stop:
-        progress()
-    left = len(work) - written
-    if left == 0:
-        log(f"complete: {total}/{total} pairs")
-    else:
-        log(f"incomplete: {left} pairs left; re-run the same command to resume")
-    log(f"this run: {calls} calls, {_fmt(sums['input_tokens'])} input tokens, "
-        f"{_fmt(sums['output_tokens'])} output tokens, "
-        f"{_fmt(sums['cost_usd'])} USD reported")
-    return code
+        left = len(work) - written
+        if left == 0:
+            log(f"complete: {total}/{total} pairs")
+        else:
+            log(f"incomplete: {left} pairs left; re-run the same command to resume")
+        log(f"this run: {calls} calls, {_fmt(sums['input_tokens'])} input tokens, "
+            f"{_fmt(sums['output_tokens'])} output tokens, "
+            f"{_fmt(sums['cost_usd'])} USD reported")
+        return code
+    finally:
+        if stats is not None:
+            stats.update({
+                "calls": calls, "written": written,
+                "call_seconds": call_seconds,
+                "elapsed_seconds": clock() - start,
+                **sums,
+            })

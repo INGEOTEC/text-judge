@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "text-judge",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Classifies text with the small model of your coding agent: a rubric written as a prompt, several formulations of it, a majority vote, and the agreement among them as the measure of reliability.",
   "author": {
     "name": "INGEOTEC",

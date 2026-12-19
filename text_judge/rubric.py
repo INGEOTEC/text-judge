@@ -7,6 +7,7 @@ verdict.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,7 @@ from pathlib import Path
 UNK = "unk"
 
 _KEYS = ("name", "labels", "negative", "verdict_key", "formulations")
+_OPTIONAL_KEYS = ("explanation_key",)
 
 
 class RubricError(ValueError):
@@ -27,6 +29,7 @@ class Rubric:
     negative: str                  # one of labels; the vote's fallback
     verdict_key: str               # e.g. "Veredicto"
     formulations: tuple[str, ...]  # each contains "{text}" exactly once
+    explanation_key: str | None = None  # key of the explanation line, if any
 
     @property
     def k(self) -> int:
@@ -54,7 +57,7 @@ def load_rubric(path) -> Rubric:
     missing = [key for key in _KEYS if key not in data]
     if missing:
         fail(f"missing keys: {', '.join(missing)}")
-    extra = sorted(set(data) - set(_KEYS))
+    extra = sorted(set(data) - set(_KEYS) - set(_OPTIONAL_KEYS))
     if extra:
         fail(f"unexpected keys: {', '.join(extra)}")
 
@@ -65,6 +68,11 @@ def load_rubric(path) -> Rubric:
         fail("'name' must not be empty")
     if not data["verdict_key"].strip():
         fail("'verdict_key' must not be empty")
+
+    explanation_key = data.get("explanation_key")
+    if "explanation_key" in data and (
+            not isinstance(explanation_key, str) or not explanation_key.strip()):
+        fail("'explanation_key' must be a non-empty string")
 
     labels = data["labels"]
     if not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
@@ -93,6 +101,7 @@ def load_rubric(path) -> Rubric:
         negative=data["negative"],
         verdict_key=data["verdict_key"],
         formulations=tuple(forms),
+        explanation_key=explanation_key,
     )
 
 
@@ -105,3 +114,15 @@ def render(rubric: Rubric, k: int, text: str) -> str:
     if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= rubric.k:
         raise ValueError(f"k must be an integer in 1..{rubric.k}, got {k!r}")
     return rubric.formulations[k - 1].replace("{text}", text)
+
+
+def rubric_digest(rubric: Rubric) -> str:
+    """12 hex characters that identify the content of a rubric.
+
+    Editing a rubric changes the digest, so files named after it (the pilot's)
+    never mix results of two different codebooks.
+    """
+    payload = json.dumps(
+        [rubric.name, list(rubric.labels), rubric.negative, rubric.verdict_key,
+         list(rubric.formulations), rubric.explanation_key], ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
