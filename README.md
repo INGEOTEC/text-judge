@@ -18,6 +18,8 @@ in a rubric, the rubric is written as a prompt in several formulations, each
 text is labelled by a majority vote among them, and the proportion of texts on
 which the formulations agree is reported as the measure of reliability.
 
+Website: https://ingeotec.github.io/text-judge/ — the same documentation organised in pages: install, how it works, labelling your own data, the engines, configuration, the command line and privacy.
+
 Three modes are planned:
 
 1. **Without a training set.** The rubric comes from the description of the
@@ -27,6 +29,40 @@ Three modes are planned:
 3. **With StackBoW.** A [StackBoW](https://github.com/INGEOTEC/EvoMSA)
    classifier trained on the training set labels every text first, and the
    language model refines its output.
+
+## Install
+
+### Claude Code
+
+```
+/plugin marketplace add INGEOTEC/plugins
+/plugin install text-judge@ingeotec
+```
+
+### Copilot CLI
+
+```
+copilot plugin marketplace add INGEOTEC/plugins
+copilot plugin install text-judge@ingeotec
+```
+
+Or, from a clone:
+
+```
+git clone https://github.com/INGEOTEC/text-judge
+copilot --plugin-dir ./text-judge
+```
+
+### opencode
+
+opencode does not load this plugin; install its commands from a clone (see
+[opencode](#opencode) below):
+
+```
+git clone https://github.com/INGEOTEC/text-judge
+cd text-judge
+python3 scripts/install_opencode.py
+```
 
 ## Stage 1: predict
 

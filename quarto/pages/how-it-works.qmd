@@ -1,0 +1,65 @@
+---
+title: "How it works"
+---
+
+The classifier is a language model acting as a judge. The classes are described
+in a rubric, the rubric is written as a prompt in several formulations, each
+text is labelled by a majority vote among them, and the proportion of texts on
+which the formulations agree is reported as the measure of reliability. The
+judge procedure ran on a GPU with open-weight models and now goes through the
+host command-line tools. It only predicts: no training set, no fitting.
+
+## What it does {#what-it-does}
+
+- One **rubric** is written as a prompt in **three formulations**
+  ([`examples/delitos/rubric.json`](https://github.com/INGEOTEC/text-judge/blob/main/examples/delitos/rubric.json)
+  is the example). They ask exactly the same thing and only the **order**
+  changes: formulation 2 reverses the two criteria items, and formulation 3
+  also reverses the two options of the output-format line.
+- Each text is judged **once per formulation**. The label is read from a fixed
+  output line by a tolerant regular expression. Whatever cannot be read is
+  `unk`; it is counted, never dropped.
+- A **majority vote** over the three labels gives the prediction (`unk` counts
+  as the negative class).
+- **Consistency** is the proportion of texts whose three labels agree. It
+  measures **stability, not accuracy**: it needs no gold labels, but a judge
+  can be consistently wrong.
+
+### What a formulation asks {#formulation}
+
+In the Delitos rubric every formulation ends with the output format. The judge
+answers with a fixed line, `Veredicto: delito` or `Veredicto: no_delito`, and
+that line is what is read:
+
+```
+Formato de salida
+
+Veredicto: [delito o no_delito]
+Explicación breve: [Una oración que explique la decisión]
+```
+
+Formulation 3 writes the options the other way round, `[no_delito o delito]`.
+An answer without a readable verdict is `unk`, and `report` counts it in the
+`unk` rate.
+
+## Why one text per call {#one-text-per-call}
+
+Changing only the order of the items in a prompt changes what a model
+understands. Putting several texts in one call would change the context of each
+of them, so every call carries exactly one text and one formulation, and the
+calls are sequential, never parallel. The judge sees nothing but the prompt:
+with Claude Code, no project `CLAUDE.md`, no tools, no hooks and no MCP
+servers.
+
+## Being gentle with the host {#gentle}
+
+`predict` is slow on purpose: it pauses between calls (2 s by default), backs
+off 30/60/120/240 s when the host refuses, and stops instead of waiting for
+hours. It is **resumable**: re-run the same command and only the missing pairs
+are done. The exit codes are in the [Command line](command-line.qmd#exit-codes)
+page.
+
+For long inputs use slices, for example `--max-seconds 480`, and repeat the
+same command until it prints `complete:`.
+
+Next: [Label your data](label.qmd) and [Engines](engines.qmd).

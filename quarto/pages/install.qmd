@@ -1,0 +1,77 @@
+---
+title: "Install"
+---
+
+## Requirements {#requirements}
+
+- `python3`. text-judge uses the standard library only, so there is nothing to
+  `pip install`.
+- The command-line tool of the host that will label, installed and logged in:
+  `claude`, `copilot` or `opencode`. For opencode you also need a configured
+  provider and model (see [Engines](engines.qmd#opencode)).
+
+## Claude Code {#claude-code}
+
+```
+/plugin marketplace add INGEOTEC/plugins
+/plugin install text-judge@ingeotec
+```
+
+The commands are `/text-judge:init`, `/text-judge:label`, `/text-judge:pilot`,
+`/text-judge:define`, `/text-judge:classify` and `/text-judge:status`.
+
+## GitHub Copilot CLI {#github-copilot-cli}
+
+```
+copilot plugin marketplace add INGEOTEC/plugins
+copilot plugin install text-judge@ingeotec
+```
+
+Or, from a clone:
+
+```
+git clone https://github.com/INGEOTEC/text-judge
+copilot --plugin-dir ./text-judge
+```
+
+The command names are the same as in Claude Code. In Copilot CLI the question
+tool is `ask_user`, and because Copilot does not expand `${CLAUDE_PLUGIN_ROOT}`
+in commands, the commands fall back to the plugin directory (the one that
+contains `text_judge/__main__.py`).
+
+## opencode {#opencode}
+
+opencode does not read Claude Code plugins. Install the commands from a clone:
+
+```
+git clone https://github.com/INGEOTEC/text-judge
+cd text-judge
+python3 scripts/install_opencode.py
+```
+
+This writes `~/.config/opencode/commands/text-judge/`. To remove them:
+
+```
+python3 scripts/install_opencode.py --uninstall
+```
+
+In opencode the commands are spelled with a `/`: `/text-judge/init`,
+`/text-judge/label` and so on. Open a new session after installing.
+
+## The CLI alone {#the-cli-alone}
+
+Every command of the plugin runs the same command-line tool, which you can use
+without any host. From a clone of the repository:
+
+```
+python3 -m text_judge --help
+```
+
+From anywhere else, point `PYTHONPATH` at the clone:
+
+```
+PYTHONPATH=/path/to/text-judge python3 -m text_judge --help
+```
+
+Next: [Configuration & limits](configuration.qmd) and
+[Label your data](label.qmd).

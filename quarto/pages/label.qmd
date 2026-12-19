@@ -1,0 +1,65 @@
+---
+title: "Label your data"
+---
+
+This takes a researcher's own table (CSV, TSV or Excel) and a codebook in prose
+to a labelled table, without chaining commands by hand. In the host the whole
+path is one command: `/text-judge:label` in Claude Code and Copilot CLI. The
+pages write the commands as `/text-judge:<name>`; opencode spells them
+`/text-judge/<name>`, so there it is `/text-judge/label`.
+
+## A walkthrough {#walkthrough}
+
+You have `encuesta.csv`: 5,000 open answers of a survey and a codebook with four
+categories.
+
+1. Run `/text-judge:label encuesta.csv`. It looks at the columns (never at the
+   contents) and asks which one holds the texts and which one the ids.
+2. It turns your codebook into a rubric: you paste the task and the categories
+   with your own wording, it writes `codebook.json`, and `define` produces
+   three formulations that differ only in the order of the criteria. You
+   approve the first one.
+3. It runs a **pilot**: 25 texts labelled with the reason for every label. You
+   read the table and either continue or adjust the codebook.
+4. It **estimates** the calls, time, tokens and cost from the pilot, and asks
+   before starting.
+5. It starts the full run **in the background**: you can close the
+   conversation. `/text-judge:status` shows the progress, and the job waits and
+   resumes by itself after rate limits and call limits.
+6. Run `/text-judge:label encuesta.csv` again when it has finished: you get
+   `encuesta-labelled.csv` (your table plus the `tj_` columns), the review queue
+   (the texts where the three versions of the instruction disagreed, most split
+   first) and a summary of the labels and the consistency.
+7. Optionally, validate: a blind sample for you to code by hand, or the human
+   codes you already have in a column, and then Cohen's kappa and
+   Krippendorff's alpha with their intervals. The pilot texts are always left
+   out, because they helped tune the rubric.
+
+Each step runs a subcommand of the command-line tool; they are listed in
+[Command line](command-line.qmd#subcommands).
+
+## The workspace {#workspace}
+
+Everything about one dataset goes next to the input file, in
+`<input stem>-text-judge/`:
+
+| file | what it is |
+|---|---|
+| `codebook.json`, `rubric.json` | your codebook and the rubric made from it |
+| `pilot/` | the pilot's results, table and summary |
+| `results.jsonl` | the labels of the full run (no texts) |
+| `<stem>-labelled.csv` | your table with the `tj_` columns |
+| `<stem>-review.csv` | the review queue |
+| `validation.csv` | the blind sample to code by hand |
+
+The labelled, review, sample and pilot files contain your texts: keep them like
+the original data. text-judge does not anonymise. What is sent where and what is
+stored is on the [Privacy](privacy.qmd) page, including a paragraph for an
+ethics committee; `privacy` prints it with your own paths.
+
+## Your own rubric without the guide {#own-rubric}
+
+To label your own texts directly, give `predict --input FILE` a CSV, TSV or
+Excel file (with `--text-column`) or a JSON-lines file with `id` and `text` (and
+`gold`, optionally, for `report --gold FILE`), and your own rubric file. In
+Claude Code, `/text-judge:classify` runs `predict` for you.
