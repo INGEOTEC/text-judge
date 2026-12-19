@@ -41,22 +41,54 @@ contains `text_judge/__main__.py`).
 
 ## opencode {#opencode}
 
-opencode does not read Claude Code plugins. Install the commands from a clone:
+[opencode](https://opencode.ai) has [plugins](https://opencode.ai/docs/plugins) of
+its own (JavaScript modules, which are not Claude Code's), and text-judge ships
+one: install it from the repository, in any terminal, with no clone:
 
+```bash
+opencode plugin add git+https://github.com/INGEOTEC/text-judge
 ```
+
+opencode unpacks the repository and the plugin (`opencode/index.js`, plain
+JavaScript with no dependencies) registers the same commands, rendered from
+`commands/*.md`: `/text-judge/init`, `/text-judge/label`, `/text-judge/pilot`,
+`/text-judge/define`, `/text-judge/classify` and `/text-judge/status`. In opencode
+they are spelled **with a `/`**, not a `:`. Open a new session after installing.
+`python3` must be on the `PATH` of the opencode server (opencode runs plugins in
+its background service, whose environment is not that of the terminal you typed
+in). Nothing is published to npm.
+
+**As plain files, without the plugin system.** From a clone:
+
+```bash
 git clone https://github.com/INGEOTEC/text-judge
 cd text-judge
 python3 scripts/install_opencode.py
 ```
 
-This writes `~/.config/opencode/commands/text-judge/`. To remove them:
+This writes the same commands to `~/.config/opencode/commands/text-judge/`
+(`$XDG_CONFIG_HOME/opencode/...` when that is set). To remove them:
 
-```
+```bash
 python3 scripts/install_opencode.py --uninstall
 ```
 
-In opencode the commands are spelled with a `/`: `/text-judge/init`,
-`/text-judge/label` and so on. Open a new session after installing.
+**Do not combine the two routes**: while the commands directory exists the plugin
+registers none of its own (it says so on opencode's standard error), so switching
+means `python3 scripts/install_opencode.py --uninstall` first.
+
+To update the plugin, `opencode plugin check` shows which package plugins have an
+update and `opencode plugin update` applies the outdated ones; then open a new
+opencode session, since the commands are read at start-up. To remove it, use the
+same specifier it was added with, and a new session afterwards:
+
+```bash
+opencode plugin check
+opencode plugin update
+opencode plugin remove git+https://github.com/INGEOTEC/text-judge
+```
+
+With the plain files, pull the checkout and run the installer again.
 
 ## The CLI alone {#the-cli-alone}
 

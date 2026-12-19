@@ -41,7 +41,7 @@ the host you choose.
 |---|---|---|
 | [Claude Code](https://claude.com/product/claude-code) | [`/plugin install text-judge@ingeotec`](pages/install.qmd#claude-code) | `/text-judge:label` |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) | [`copilot plugin install text-judge@ingeotec`](pages/install.qmd#github-copilot-cli) | `/text-judge:label` |
-| [opencode](https://opencode.ai) | [`python3 scripts/install_opencode.py`](pages/install.qmd#opencode) | `/text-judge/label` |
+| [opencode](https://opencode.ai) | [`opencode plugin add git+https://github.com/INGEOTEC/text-judge`](pages/install.qmd#opencode) | `/text-judge/label` |
 
 The pages write the commands as `/text-judge:<name>`; in opencode they are
 spelled `/text-judge/<name>`, with a `/`.

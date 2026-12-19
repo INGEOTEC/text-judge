@@ -24,10 +24,19 @@ follows [semantic versioning](https://semver.org/spec/v2.0.0.html).
   release workflow tags every version that has no tag and publishes its GitHub
   release with its section of this file as the notes.
 
+- **An opencode plugin** (`opencode/index.js`, with `package.json`): install it
+  with `opencode plugin add git+https://github.com/INGEOTEC/text-judge`, in any
+  terminal and without a clone. It registers the same commands as the other
+  hosts, from `commands/*.md`, as `/text-judge/<name>`. The plain-files route,
+  `python3 scripts/install_opencode.py`, stays, and both go through the same
+  rendering (`scripts/opencode_commands.py`); the plugin registers nothing while
+  the plain files are installed. The README and the website document both.
+
 ### Fixed
 
-- `text_judge.__version__` said 0.0.1 while the plugin was at 0.1.0. Both files
-  now carry 0.1.0, and CI checks that they agree.
+- `text_judge.__version__` said 0.0.1 while the plugin was at 0.1.0. `plugin.json`,
+  `package.json` and `__init__.py` now all carry 0.1.0, and CI checks that they
+  agree.
 
 ## [0.1.0] - 2026-12-19
 

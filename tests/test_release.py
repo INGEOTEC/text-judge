@@ -80,14 +80,15 @@ class Repo:
             assert out.returncode == 0, f"release.py {' '.join(args)} failed: {out.stderr}"
         return out
 
-    def write_manifests(self, plugin, project=None):
+    def write_manifests(self, plugin, package=None, project=None):
         (self.dir / ".claude-plugin").mkdir(exist_ok=True)
         (self.dir / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": plugin}))
+        (self.dir / "package.json").write_text(json.dumps({"version": package or plugin}))
         (self.dir / INIT).parent.mkdir(parents=True, exist_ok=True)
         (self.dir / INIT).write_text(init_py(project or plugin))
 
     def commit_version(self, version, sections=None, message=None):
-        """Commit the two version files at `version` and a changelog with `sections`."""
+        """Commit the three version files at `version` and a changelog with `sections`."""
         self.write_manifests(version)
         (self.dir / "CHANGELOG.md").write_text(changelog(*(sections or [version])))
         self._git("add", "-A")
@@ -156,14 +157,14 @@ def test_the_changelog_has_unreleased_and_then_0_1_0():
     assert "keepachangelog.com" in text
 
 
-def test_the_two_version_files_of_the_checkout_agree():
+def test_the_three_version_files_of_the_checkout_agree():
     out = run_in_checkout("manifests")
     assert out.returncode == 0, out.stderr
-    assert "are both at" in out.stdout
-    assert INIT in out.stdout
-    assert "package.json" not in out.stdout
+    assert "are all at" in out.stdout
+    assert INIT in out.stdout and "package.json" in out.stdout
     assert "pyproject.toml" not in out.stdout
     version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    assert json.loads((ROOT / "package.json").read_text())["version"] == version
     import re
     init = (ROOT / INIT).read_text()
     assert re.search(r'(?m)^__version__ = "%s"$' % re.escape(version), init)
@@ -191,14 +192,15 @@ def test_publish_dry_run_in_the_checkout_lists_the_current_version_and_creates_n
 def test_manifests_that_agree_pass(repo):
     repo.write_manifests("0.2.0")
     out = repo.tool("manifests")
-    assert "are both at 0.2.0" in out.stdout
+    assert "are all at 0.2.0" in out.stdout
 
 
 @pytest.mark.parametrize(
     "kwargs, culprit",
     [
+        ({"package": "0.1.0"}, "package.json has 0.1.0"),
         ({"project": "0.1.0"}, f"{INIT} has 0.1.0"),
-        ({"project": "0.3.0"}, f"{INIT} has 0.3.0"),
+        ({"package": "0.3.0", "project": "0.1.0"}, f"{INIT} has 0.1.0"),
     ],
 )
 def test_manifests_that_disagree_fail(repo, kwargs, culprit):
@@ -210,13 +212,14 @@ def test_manifests_that_disagree_fail(repo, kwargs, culprit):
     assert ".claude-plugin/plugin.json has 0.2.0" in out.stderr
 
 
+@pytest.mark.parametrize("name", [".claude-plugin/plugin.json", "package.json"])
 @pytest.mark.parametrize("broken", ["{}", "not json", '{"version": 2}'])
-def test_a_plugin_json_without_a_readable_version_fails(repo, broken):
+def test_a_json_manifest_without_a_readable_version_fails(repo, name, broken):
     repo.write_manifests("0.2.0")
-    (repo.dir / ".claude-plugin" / "plugin.json").write_text(broken)
+    (repo.dir / name).write_text(broken)
     out = repo.tool("manifests", check=False)
     assert out.returncode == 1
-    assert ".claude-plugin/plugin.json has no version" in out.stderr
+    assert f"{name} has no version" in out.stderr
 
 
 @pytest.mark.parametrize("broken", [
@@ -240,10 +243,10 @@ def test_the_init_is_read_without_importing_it(repo):
     (repo.dir / INIT).write_text(
         'raise SystemExit("imported")\n__version__: str = "0.2.0"\n')
     out = repo.tool("manifests")
-    assert "are both at 0.2.0" in out.stdout
+    assert "are all at 0.2.0" in out.stdout
 
 
-def test_an_init_that_disagrees_with_plugin_json_fails_and_names_both_files(repo):
+def test_an_init_that_disagrees_with_plugin_json_fails_and_names_the_files(repo):
     repo.write_manifests("0.2.0")
     (repo.dir / INIT).write_text('__version__ = "0.1.9"\n')
     out = repo.tool("manifests", check=False)
@@ -253,7 +256,7 @@ def test_an_init_that_disagrees_with_plugin_json_fails_and_names_both_files(repo
     assert ".claude-plugin/plugin.json has 0.2.0" in out.stderr
 
 
-@pytest.mark.parametrize("name", [INIT, ".claude-plugin/plugin.json"])
+@pytest.mark.parametrize("name", ["package.json", INIT, ".claude-plugin/plugin.json"])
 def test_a_missing_manifest_fails(repo, name):
     repo.write_manifests("0.2.0")
     (repo.dir / name).unlink()
@@ -426,7 +429,9 @@ def test_ci_runs_the_tests_on_two_pythons_and_checks_the_manifests():
     assert 'release.py notes "$version"' in text
     assert "claude plugin validate" in text  # only as the comment saying it is not run
     assert "run: claude plugin validate" not in text
-    assert "node" not in text.lower()
+    assert "actions/setup-node@v7" in text
+    assert 'node-version: "22"' in text
+    assert "for f in .claude-plugin/*.json package.json; do" in text
     assert "uv" not in text.split()
 
 
@@ -441,7 +446,7 @@ def test_no_workflow_or_contributing_mentions_what_text_judge_does_not_have():
     files = [ROOT / "CONTRIBUTING.md", TOOL, *(ROOT / ".github" / "workflows").glob("*.yml")]
     for path in files:
         text = path.read_text()
-        for word in ("package.json", "pyproject.toml", "PyPI", "uv run", "bib_curator", "bib-curator"):
+        for word in ("pyproject.toml", "PyPI", "uv run", "bib_curator", "bib-curator"):
             assert word not in text, (path.name, word)
 
 
@@ -454,6 +459,8 @@ def test_contributing_has_its_sections_and_the_readme_points_at_it():
                     "## The website", "## Changing a command file", "## Releasing"):
         assert heading in contributing, heading
     assert "python3 -m pytest -q && claude plugin validate ." in contributing
+    assert "`package.json` (the opencode plugin's package)" in contributing
+    assert "Node.js 18 or newer" in contributing
     assert "gh api -X POST repos/INGEOTEC/text-judge/pages -f build_type=workflow" in contributing
     assert "gh repo edit INGEOTEC/text-judge --homepage https://ingeotec.github.io/text-judge/" in contributing
 

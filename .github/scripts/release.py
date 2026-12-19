@@ -20,7 +20,7 @@ Standard library only; `git` and `gh` are run as subprocesses.  The tag needs a
 committer identity, which this script does not set: the workflow does.
 
     release.py notes <version>              the changelog section of a version
-    release.py manifests                    the two manifests must carry one version
+    release.py manifests                    the three version files must carry one version
     release.py versions                     every version and where it appeared
     release.py pending [--all]              the ones that have no tag
     release.py publish [--all] [--dry-run]  tag them and create the releases
@@ -35,7 +35,9 @@ import sys
 import tempfile
 
 MANIFEST = ".claude-plugin/plugin.json"
-# The CLI's version, in a second file, as the plain literal `__version__ = "X.Y.Z"`
+# The opencode plugin's package: its version is the plugin's, in a second file.
+PACKAGE = "package.json"
+# The CLI's version, in a third file, as the plain literal `__version__ = "X.Y.Z"`
 # (read here without importing the package).
 INIT = "text_judge/__init__.py"
 CHANGELOG = "CHANGELOG.md"
@@ -146,9 +148,9 @@ def init_version(path):
 
 
 def manifest_versions(directory="."):
-    """{file: "version" or None} of the two files that carry the version."""
+    """{file: "version" or None} of the three files that carry the version."""
     found = {}
-    for name in (MANIFEST, INIT):
+    for name in (MANIFEST, PACKAGE, INIT):
         path = os.path.join(directory, name)
         try:
             if name == INIT:
@@ -165,9 +167,9 @@ def manifest_versions(directory="."):
 def cmd_manifests(args):
     found = manifest_versions()
     if None in found.values() or len(set(found.values())) != 1:
-        sys.exit("the manifests disagree about the version (a release bumps both): " +
+        sys.exit("the manifests disagree about the version (a release bumps all three): " +
                  ", ".join("%s has %s" % (n, v or "no version") for n, v in found.items()))
-    print("ok: %s and %s are both at %s" % (MANIFEST, INIT, found[MANIFEST]))
+    print("ok: %s, %s and %s are all at %s" % (MANIFEST, PACKAGE, INIT, found[MANIFEST]))
 
 
 def cmd_notes(args):
@@ -235,7 +237,7 @@ def main():
     p = sub.add_parser("notes", help="print the changelog section of a version")
     p.add_argument("version")
     p.set_defaults(func=cmd_notes)
-    p = sub.add_parser("manifests", help="check that text_judge/__init__.py has the version of plugin.json")
+    p = sub.add_parser("manifests", help="check that package.json and text_judge/__init__.py have the version of plugin.json")
     p.set_defaults(func=cmd_manifests)
     p = sub.add_parser("versions", help="list every version and its first commit")
     p.set_defaults(func=cmd_versions)

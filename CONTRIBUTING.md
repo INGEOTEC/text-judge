@@ -7,9 +7,12 @@ make yours easy to merge.
 
 - **Standard library only.** text-judge needs `python3` and the command-line
   tool of the host that labels (`claude`, `copilot` or `opencode`), and nothing
-  to install: even Excel files are read with the standard library. The only
-  dependency of the tests is `pytest`. A pull request that adds a dependency
-  needs a very good reason.
+  to install: even Excel files are read with the standard library. The renderer
+  (`scripts/opencode_commands.py`) and the installer
+  (`scripts/install_opencode.py`) use the standard library only, and
+  `opencode/index.js` is plain JavaScript with no dependency, no TypeScript, no
+  build step and nothing published to npm. The only dependency of the tests is
+  `pytest`. A pull request that adds a dependency needs a very good reason.
 - **The commands are thin prompts; every decision lives in the tested CLI.** The
   files in `commands/` run `python3 -m text_judge ...` and say what to do with its
   output. Whatever decides something (how a verdict is read, what counts as
@@ -38,12 +41,17 @@ make yours easy to merge.
 python3 -m pytest -q && claude plugin validate .
 ```
 
+The suite needs `node` on `PATH` (Node.js 18 or newer; CI runs 22): the tests of
+the opencode plugin run `opencode/index.js` under it. Without it those tests
+fail by design with a message saying so; they are never skipped.
+
 `claude plugin validate .` needs the Claude Code CLI, so it is part of the local
 command and not of CI. CI (`.github/workflows/ci.yml`) has two jobs: `tests`
-runs the suite on Python 3.10 and 3.13, and `manifests` checks that the JSON in
-`.claude-plugin/` parses, that every file in `commands/` has front matter with a
-`description:`, that `.claude-plugin/plugin.json` and `text_judge/__init__.py`
-carry the same version, and that the version has a section in `CHANGELOG.md`.
+runs the suite on Python 3.10 and 3.13 with Node.js 22, and `manifests` checks
+that the JSON in `.claude-plugin/` and `package.json` parses, that every file in
+`commands/` has front matter with a `description:`, that
+`.claude-plugin/plugin.json`, `package.json` and `text_judge/__init__.py` carry
+the same version, and that the version has a section in `CHANGELOG.md`.
 
 A single file or test, for a debugger:
 
@@ -65,7 +73,9 @@ cover:
 - configuration, limits and privacy: `test_config.py`, `test_usage.py`,
   `test_privacy.py`;
 - the command line and the plugin files: `test_cli.py`, `test_commands.py`,
-  `test_install_opencode.py`;
+  `test_install_opencode.py`, `test_opencode_commands.py` (the rendering for
+  opencode) and `test_opencode_plugin.py` (`opencode/index.js`, run under node
+  with a fake context);
 - the logo, the website and the release tooling: `test_logo.py`,
   `test_website.py`, `test_release.py`.
 
@@ -81,10 +91,13 @@ copilot --plugin-dir /path/to/text-judge
 An edit is picked up at the next start, with no reinstall and no version bump. If
 text-judge is also installed from the catalog, both copies are loaded: disable
 the installed one while you test (`/plugin disable text-judge@ingeotec`, and
-`/plugin enable text-judge@ingeotec` afterwards). opencode does not read Claude
-Code plugins: run `python3 scripts/install_opencode.py` from the checkout, which
-writes `~/.config/opencode/commands/text-judge/`, and open a new session. The
-bare CLI runs from a checkout with `python3 -m text_judge --help`.
+`/plugin enable text-judge@ingeotec` afterwards). The opencode plugin is
+exercised by the tests, which run `opencode/index.js` under `node` with a fake
+context; nothing in the suite starts a real opencode. To try a checkout as plain
+files, run `python3 scripts/install_opencode.py` from it, which writes
+`~/.config/opencode/commands/text-judge/` (and `--uninstall` removes it before
+you install the plugin: the two routes do not go together). The bare CLI runs
+from a checkout with `python3 -m text_judge --help`.
 
 ## The website
 
@@ -146,21 +159,26 @@ session gets. Two habits pay off there:
   that tells the agent to use the plugin directory instead (the one that contains
   `text_judge/__main__.py`).
 
-opencode does not read Claude Code plugins either: `scripts/install_opencode.py`
-renders `commands/*.md` into `~/.config/opencode/commands/text-judge/`, so the
-opencode copies are never forked or edited by hand. Users must run it again
-after updating the plugin to get a changed command, and
-`tests/test_install_opencode.py` pins what the rendering produces. A new command
-file also needs an entry on the site's Command line page (`tests/test_website.py`
-checks it).
+opencode reads no Claude Code plugin either, so its commands are rendered from
+`commands/*.md`, by one function, `render()` in `scripts/install_opencode.py`. The
+opencode plugin (`opencode/index.js`, through `scripts/opencode_commands.py`) and
+the plain files that `python3 scripts/install_opencode.py` writes to
+`~/.config/opencode/commands/text-judge/` both go through it, so the two routes
+give the same command text and the opencode copies are never forked or edited by
+hand. With the plain files, users must run the installer again after updating to
+get a changed command. `tests/test_install_opencode.py`,
+`tests/test_opencode_commands.py` and `tests/test_opencode_plugin.py` pin what the
+rendering produces and what the plugin registers. A new command file also needs
+an entry on the site's Command line page (`tests/test_website.py` checks it).
 
 ## Releasing
 
 1. In the pull request, add a `## [X.Y.Z] - YYYY-MM-DD` section to
-   `CHANGELOG.md` and bump the version in the two places it lives:
-   `.claude-plugin/plugin.json` **and** `__version__` in `text_judge/__init__.py`
-   (a plain literal). CI checks that the two agree and that the version has a
-   changelog section: otherwise the `manifests` job fails.
+   `CHANGELOG.md` and bump the version in the three places it lives:
+   `.claude-plugin/plugin.json`, `package.json` (the opencode plugin's package)
+   **and** `__version__` in `text_judge/__init__.py` (a plain literal). CI checks
+   that the three agree and that the version has a changelog section: otherwise
+   the `manifests` job fails.
 2. Merge. The `Release` workflow (`.github/workflows/release.yml`) tags `vX.Y.Z`
    on the merge commit and publishes the GitHub release, titled
    `text-judge X.Y.Z`, with that changelog section as its notes. Nothing is done

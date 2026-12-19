@@ -22,6 +22,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+      # The tests of opencode/index.js run it under node, a development
+      # requirement (CONTRIBUTING.md); without this step they fail.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
       - name: Run the test suite
         run: |
           python -m pip install pytest
@@ -33,7 +38,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: The plugin manifests must be valid JSON
         run: |
-          for f in .claude-plugin/*.json; do
+          for f in .claude-plugin/*.json package.json; do
             python3 -m json.tool "$f" > /dev/null && echo "ok: $f"
           done
       - name: Every command file must have front matter with a description
@@ -49,7 +54,7 @@ jobs:
               sys.exit("missing front matter or description: " + ", ".join(bad))
           print("ok: every command file has a description")
           PY
-      - name: text_judge/__init__.py must have the version of plugin.json
+      - name: package.json and text_judge/__init__.py must have the version of plugin.json
         run: python3 .github/scripts/release.py manifests
       - name: The version in plugin.json must have a CHANGELOG section
         run: |

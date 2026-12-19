@@ -33,6 +33,7 @@ INSTALL_LINES = [
     "/plugin install text-judge@ingeotec",
     "copilot plugin marketplace add INGEOTEC/plugins",
     "copilot plugin install text-judge@ingeotec",
+    "opencode plugin add git+https://github.com/INGEOTEC/text-judge",
     "git clone https://github.com/INGEOTEC/text-judge",
     "python3 scripts/install_opencode.py",
 ]
@@ -200,6 +201,34 @@ def test_install_page_has_every_install_line_and_so_does_the_readme():
         assert line in README, line
 
 
+def test_install_page_documents_both_opencode_routes_and_not_to_combine_them():
+    install = page("pages/install.qmd")
+    section = install.split("## opencode {#opencode}", 1)[1].split("\n## ", 1)[0]
+    assert section.index("opencode plugin add git+https://github.com/INGEOTEC/text-judge") < section.index(
+        "python3 scripts/install_opencode.py")
+    assert "**As plain files, without the plugin system.**" in section
+    assert "**Do not combine the two routes**" in section
+    assert "python3 scripts/install_opencode.py --uninstall" in section
+    assert "opencode plugin update" in section
+    assert "opencode plugin remove git+https://github.com/INGEOTEC/text-judge" in section
+    assert "no clone" in section
+
+
+def test_the_readme_gives_the_plugin_route_first_and_the_plain_files_second():
+    section = README.split("### opencode\n", 1)[1].split("\n## ", 1)[0]
+    assert section.index("opencode plugin add git+https://github.com/INGEOTEC/text-judge") < section.index(
+        "python3 scripts/install_opencode.py")
+    assert "Do not combine the two routes" in re.sub(r"\s+", " ", section)
+
+
+def test_nothing_says_that_opencode_needs_a_clone_or_has_no_plugin():
+    for path in [ROOT / "README.md", ROOT / "CONTRIBUTING.md", *qmd_files()]:
+        text = path.read_text()
+        assert "has no opencode plugin" not in text, str(path)
+        assert "does not read Claude Code plugins. Install the commands from a clone" not in text, str(path)
+        assert "opencode does not load this plugin" not in text, str(path)
+
+
 def test_install_page_has_a_section_for_each_way_to_install():
     anchors = anchors_of(PAGES / "install.qmd")
     for anchor in ("requirements", "claude-code", "github-copilot-cli", "opencode", "the-cli-alone"):
@@ -252,7 +281,7 @@ def test_home_page_shows_the_install_line_of_each_host():
     for line in (
         "/plugin install text-judge@ingeotec",
         "copilot plugin install text-judge@ingeotec",
-        "python3 scripts/install_opencode.py",
+        "opencode plugin add git+https://github.com/INGEOTEC/text-judge",
     ):
         assert line in home
 

@@ -55,14 +55,28 @@ copilot --plugin-dir ./text-judge
 
 ### opencode
 
-opencode does not load this plugin; install its commands from a clone (see
-[opencode](#opencode) below):
+```
+opencode plugin add git+https://github.com/INGEOTEC/text-judge
+```
+
+opencode unpacks the repository and the plugin (`opencode/index.js`, plain
+JavaScript with no dependencies) registers the same commands, rendered from
+`commands/*.md` and spelled with a `/`: `/text-judge/init`, `/text-judge/label`
+and so on. Open a new session after installing. `python3` must be on the `PATH`
+of the opencode server. Nothing is published to npm.
+
+As plain files, without the plugin system, from a clone:
 
 ```
 git clone https://github.com/INGEOTEC/text-judge
 cd text-judge
 python3 scripts/install_opencode.py
 ```
+
+This writes the same commands to `~/.config/opencode/commands/text-judge/`;
+`python3 scripts/install_opencode.py --uninstall` removes them. Do not combine
+the two routes: while that directory exists the plugin registers none of its own,
+so uninstall the files first.
 
 ## Stage 1: predict
 
@@ -256,9 +270,10 @@ its own server (about 10 s per call with a local model, and the first one can ta
 a minute), hence `--timeout 300`. opencode exits 0 on provider
 errors, so text-judge reads the events, not the exit code.
 
-opencode does not read Claude Code plugins. To get the commands as
-`/text-judge/init` and `/text-judge/classify`, render them into opencode's
-commands directory (it writes `~/.config/opencode/commands/text-judge/`):
+To get the commands as `/text-judge/init` and `/text-judge/classify`, install the
+opencode plugin with `opencode plugin add git+https://github.com/INGEOTEC/text-judge`,
+or, from a clone, render them as plain files into opencode's commands directory
+(it writes `~/.config/opencode/commands/text-judge/`); do not use both:
 
 ```bash
 python3 scripts/install_opencode.py             # install
