@@ -148,3 +148,59 @@ def test_export_table_with_explanations():
 def test_export_table_without_explanations_is_unchanged():
     columns, _ = export.export_table(make_table(), [1, 2, 3], {}, RUBRIC, {})
     assert not any("explanation" in c for c in columns)
+
+
+# --- review_rows ------------------------------------------------------------------
+
+RUBRIC_ABC = Rubric("r3", ("a", "b", "c"), "c", "V", ("{text}", "{text}", "{text}"),
+                    explanation_key="Why")
+
+
+def recs(n):
+    return [{"id": i, "text": f"texto {i}"} for i in range(1, n + 1)]
+
+
+def labelled(*triples):
+    return {i: dict(zip((1, 2, 3), t)) for i, t in enumerate(triples, start=1)}
+
+
+def test_review_rows_order_and_exclusions():
+    labels = labelled(
+        ("a", "a", "b"),        # 1: top 2
+        ("a", "b", "c"),        # 2: top 1, no unk
+        ("a", "a", "a"),        # 3: agrees -> left out
+        ("a", "unk", "b"),      # 4: top 1, one unk
+        ("b", "a", "a"),        # 5: top 2
+        ("unk", "unk", "a"),    # 6: top 2, two unk
+        ("unk", "a", "b"),      # 7: top 1, one unk (after 4: input order)
+    )
+    labels[8] = {1: "a", 2: "b"}                  # incomplete -> left out
+    columns, rows = export.review_rows(recs(9), labels, {}, RUBRIC_ABC)
+    assert [r["tj_id"] for r in rows] == ["4", "7", "2", "6", "1", "5"]
+    assert columns == ["tj_id", "text", "tj_votes", "tj_label", "tj_label_1", "tj_label_2",
+                       "tj_label_3", "reviewer_label", "reviewer_note"]
+    first = rows[2]                                 # id 2
+    assert first["text"] == "texto 2" and first["tj_votes"] == "a:1|b:1|c:1"
+    assert first["tj_label"] == "c" and first["tj_label_2"] == "b"
+    assert all(r["reviewer_label"] == "" and r["reviewer_note"] == "" for r in rows)
+
+
+def test_review_rows_with_explanations():
+    labels = labelled(("a", "b", "b"))
+    expl = {1: {1: "one", 2: None, 3: "three"}}
+    columns, rows = export.review_rows(recs(1), labels, expl, RUBRIC_ABC)
+    assert columns[-5:] == ["tj_explanation_1", "tj_explanation_2", "tj_explanation_3",
+                            "reviewer_label", "reviewer_note"]
+    assert [rows[0][f"tj_explanation_{f}"] for f in (1, 2, 3)] == ["one", "", "three"]
+
+
+def test_review_rows_nothing_to_review():
+    columns, rows = export.review_rows(recs(2), labelled(("a", "a", "a"), ("b", "b", "b")),
+                                       {}, RUBRIC_ABC)
+    assert rows == [] and columns[0] == "tj_id"
+    assert export.review_rows([], {}, {}, RUBRIC_ABC)[1] == []
+
+
+def test_review_rows_ignores_results_of_other_ids():
+    labels = labelled(("a", "b", "c"))
+    assert export.review_rows([{"id": 99, "text": "x"}], labels, {}, RUBRIC_ABC)[1] == []

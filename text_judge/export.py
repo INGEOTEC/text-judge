@@ -138,6 +138,49 @@ def export_table(table: Table, ids: list, labels_by_id: dict, rubric: Rubric,
     return list(table.columns) + extra, rows
 
 
+def review_rows(records: list, labels_by_id: dict, explanations: dict,
+                rubric: Rubric) -> tuple[list[str], list[dict]]:
+    """``(columns, rows)`` of the texts whose formulations do not all agree.
+
+    Only complete texts (all ``k`` labels, ``unk`` counts as a label) with at
+    least two different labels are included, the most split vote first, then the
+    most ``unk`` labels, then input order. ``reviewer_label`` and
+    ``reviewer_note`` are left empty for the reviewer; the ``tj_explanation_*``
+    columns appear only when ``explanations`` is not empty.
+    """
+    k = rubric.k
+    with_explanations = bool(explanations)
+    columns = (["tj_id", "text", "tj_votes", "tj_label"]
+               + [f"tj_label_{f}" for f in range(1, k + 1)]
+               + ([f"tj_explanation_{f}" for f in range(1, k + 1)]
+                  if with_explanations else [])
+               + ["reviewer_label", "reviewer_note"])
+    queue = []
+    for position, rec in enumerate(records):
+        item = labels_by_id.get(rec["id"])
+        if not item or not all(f in item for f in range(1, k + 1)):
+            continue
+        found = [item[f] for f in range(1, k + 1)]
+        if len(set(found)) == 1:
+            continue
+        summary = vote_summary(item, rubric)
+        queue.append(((summary["top"], -found.count(UNK), position), rec, item, summary))
+    queue.sort(key=lambda entry: entry[0])
+    rows = []
+    for _, rec, item, summary in queue:
+        row = {"tj_id": str(rec["id"]), "text": rec["text"], "tj_votes": summary["votes"],
+               "tj_label": summary["label"]}
+        for f in range(1, k + 1):
+            row[f"tj_label_{f}"] = item[f]
+        if with_explanations:
+            found = explanations.get(rec["id"]) or {}
+            for f in range(1, k + 1):
+                row[f"tj_explanation_{f}"] = found.get(f) or ""
+        row["reviewer_label"] = row["reviewer_note"] = ""
+        rows.append(row)
+    return columns, rows
+
+
 def write_csv(path, columns, rows, bom: bool = True) -> None:
     """Write a CSV atomically (temporary file in the same directory, then rename)."""
     path = Path(path)

@@ -739,6 +739,59 @@ def _add_agreement(subparsers) -> None:
     p.set_defaults(func=_agreement)
 
 
+def _review(args) -> int:
+    rubric = load_rubric(args.rubric)
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        raise DataError(f"{out} already exists and may hold the reviewers' work; use "
+                        "--force to overwrite it")
+    try:
+        labels_by_id = export.pick_model(report.load_results(args.results), args.model_id)
+        explanations = export.load_explanations(args.results, args.model_id)
+    except OSError as exc:
+        raise DataError(f"cannot read {args.results}: {exc}") from exc
+    records = table.read_records(args.input, args.text_column, args.id_column,
+                                 args.gold_column, args.sheet)
+    columns, rows = export.review_rows(records, labels_by_id, explanations, rubric)
+    export.write_csv(out, columns, rows, bom=not args.no_bom)
+    k = rubric.k
+    complete = incomplete = 0
+    for rec in records:
+        item = labels_by_id.get(rec["id"])
+        if not item:
+            continue
+        if all(f in item for f in range(1, k + 1)):
+            complete += 1
+        else:
+            incomplete += 1
+    share = len(rows) / complete * 100 if complete else 0
+    print(f"{len(rows)} of {complete} complete texts have formulations that disagree "
+          f"({share:.0f}%); wrote {out}, most split first")
+    if incomplete:
+        print(f"{incomplete} incomplete texts were left out")
+    return 0
+
+
+def _add_review(subparsers) -> None:
+    p = subparsers.add_parser(
+        "review", help="a CSV of the texts where the formulations disagree",
+        description="Write the texts whose formulations do not all agree (unk "
+                    "included), the most split vote first, with empty "
+                    "reviewer_label and reviewer_note columns. Explanations are "
+                    "included when the results have them.")
+    p.add_argument("results", metavar="RESULTS", help="the results file written by predict")
+    p.add_argument("--input", required=True, metavar="FILE",
+                   help="the CSV/Excel file (or JSON lines) the texts came from")
+    _add_table_args(p)
+    p.add_argument("--rubric", required=True, metavar="FILE")
+    p.add_argument("--out", required=True, metavar="FILE", help="the CSV to write")
+    p.add_argument("--model-id", metavar="ID",
+                   help="which model's labels to use when the results hold several")
+    p.add_argument("--no-bom", action="store_true", help="write UTF-8 without a BOM")
+    p.add_argument("--force", action="store_true", help="overwrite an existing --out")
+    p.set_defaults(func=_review)
+
+
 def _gold_from_table(args) -> dict:
     tab = table.read_table(args.gold, args.sheet)
     if args.gold_column not in tab.columns:
@@ -1068,6 +1121,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_estimate(subparsers)
     _add_sample(subparsers)
     _add_agreement(subparsers)
+    _add_review(subparsers)
     return parser
 
 

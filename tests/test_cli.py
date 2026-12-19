@@ -1407,3 +1407,77 @@ def test_agreement_errors(workdir, tmp_path, capsys):
     assert "folio, respuesta, codigo, otro_codigo" in (
         cli.main(agreement_argv(tmp_path, rubric, results, "--human", human)) and
         capsys.readouterr().err)
+
+
+# --- review ---------------------------------------------------------------------------
+
+def write_review_inputs(tmp_path, explain=False):
+    lines = ["folio,respuesta"] + [f"{i},MENSAJE {i}" for i in range(1, 7)]
+    (tmp_path / "d.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    votes = {1: "aaa", 2: "aab", 3: "abc", 4: "aab", 5: "a"}   # 5 is incomplete, 6 has none
+    names = {"a": "delito", "b": "no_delito", "c": "unk"}
+    rows = []
+    for i, v in votes.items():
+        for f, ch in enumerate(v, start=1):
+            row = {"id": i, "formulation": f, "label": names[ch], "engine": "claude",
+                   "model": "haiku", "model_id": "m-1"}
+            if explain:
+                row["explanation"] = f"razon {i}.{f}"
+            rows.append(row)
+    path = tmp_path / "r.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def review_argv(tmp_path, *extra):
+    return ["review", str(tmp_path / "r.jsonl"), "--input", str(tmp_path / "d.csv"),
+            "--text-column", "respuesta", "--rubric", str(RUBRIC_FILE),
+            "--out", str(tmp_path / "review.csv"), *extra]
+
+
+def test_review_end_to_end(workdir, tmp_path, capsys):
+    write_review_inputs(tmp_path)
+    assert cli.main(review_argv(tmp_path)) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == (f"3 of 4 complete texts have formulations that disagree (75%); "
+                      f"wrote {tmp_path / 'review.csv'}, most split first")
+    assert out[1] == "1 incomplete texts were left out"
+    assert (tmp_path / "review.csv").read_bytes().startswith(b"\xef\xbb\xbf")
+    rows = read_csv_rows(tmp_path / "review.csv")
+    assert [r["tj_id"] for r in rows] == ["3", "2", "4"]
+    assert list(rows[0]) == ["tj_id", "text", "tj_votes", "tj_label", "tj_label_1",
+                             "tj_label_2", "tj_label_3", "reviewer_label", "reviewer_note"]
+    assert rows[0]["text"] == "MENSAJE 3" and rows[0]["tj_votes"] == "delito:1|no_delito:1|unk:1"
+    assert rows[0]["reviewer_label"] == rows[0]["reviewer_note"] == ""
+
+
+def test_review_includes_explanations_when_present(workdir, tmp_path):
+    write_review_inputs(tmp_path, explain=True)
+    assert cli.main(review_argv(tmp_path, "--no-bom")) == 0
+    raw = (tmp_path / "review.csv").read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    rows = read_csv_rows(tmp_path / "review.csv")
+    assert rows[0]["tj_explanation_2"] == "razon 3.2"
+
+
+def test_review_refuses_to_overwrite(workdir, tmp_path, capsys):
+    write_review_inputs(tmp_path)
+    (tmp_path / "review.csv").write_text("reviewed by hand")
+    assert cli.main(review_argv(tmp_path)) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert (tmp_path / "review.csv").read_text() == "reviewed by hand"
+    assert cli.main(review_argv(tmp_path, "--force")) == 0
+    assert len(read_csv_rows(tmp_path / "review.csv")) == 3
+
+
+def test_review_with_no_disagreements(workdir, tmp_path, capsys):
+    write_review_inputs(tmp_path)
+    rows = [json.loads(x) for x in (tmp_path / "r.jsonl").read_text().splitlines()]
+    kept = [r for r in rows if r["id"] in (1, 5)]
+    (tmp_path / "r.jsonl").write_text("".join(json.dumps(r) + "\n" for r in kept))
+    assert cli.main(review_argv(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("0 of 1 complete texts have formulations that disagree (0%)")
+    text = (tmp_path / "review.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert text == ["tj_id,text,tj_votes,tj_label,tj_label_1,tj_label_2,tj_label_3,"
+                    "reviewer_label,reviewer_note"]
