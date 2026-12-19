@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="quarto/logo/text-judge-logo-negative.svg">
+    <img src="quarto/logo/text-judge-logo.svg" alt="text-judge" width="360">
+  </picture>
+</p>
+
 # text-judge
 
 A plugin for [Claude Code](https://claude.com/product/claude-code),
