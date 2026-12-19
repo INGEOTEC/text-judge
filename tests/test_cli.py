@@ -1284,8 +1284,8 @@ def test_agreement_with_a_filled_sample(workdir, tmp_path, capsys):
 
 def run_agreement_json(tmp_path, capsys, *argv):
     assert cli.main(list(argv)) == 0
-    out = capsys.readouterr().out
-    return json.loads(out[out.index("{"):]), out
+    captured = capsys.readouterr()
+    return json.loads(captured.out), captured.out + captured.err
 
 
 def test_agreement_on_the_original_file_matches_the_sample_file(workdir, tmp_path, capsys):
@@ -1295,8 +1295,8 @@ def test_agreement_on_the_original_file_matches_the_sample_file(workdir, tmp_pat
         tmp_path, capsys, *agreement_argv(
             tmp_path, rubric, results, "--human", str(tmp_path / "d.csv"),
             "--human-column", "codigo", *maps, "--json"))
-    assert out.startswith("ids are row numbers\nids are row numbers: this must be the same "
-                          "file, unedited, that predict read\n")
+    assert ("ids are row numbers\nids are row numbers: this must be the same "
+            "file, unedited, that predict read\n") in out
     assert original["id_source"] == "ids are row numbers" and original["texts"] == 60
     # the same labels as a sample file with tj_id
     rows = [{"tj_id": str(i), "text": "x",

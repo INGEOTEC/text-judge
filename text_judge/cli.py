@@ -472,11 +472,18 @@ def _model_votes(args, rubric):
     return votes, labels_by_id, len(labels_by_id) - len(complete)
 
 
+def _notes(args):
+    """Where the informational lines go: stdout, or stderr so --json stays pure JSON."""
+    if getattr(args, "json", False):
+        return lambda *a: print(*a, file=sys.stderr)
+    return print
+
+
 def _excluded_pilot(args) -> set:
     if not args.exclude_pilot:
         return set()
     if not agreement.pilot_files(args.exclude_pilot):
-        print(f"note: no pilot files in {args.exclude_pilot}")
+        _notes(args)(f"note: no pilot files in {args.exclude_pilot}")
     return agreement.pilot_ids(args.exclude_pilot)
 
 
@@ -590,6 +597,7 @@ def _alpha_figure(units: list) -> dict:
 
 def _agreement(args) -> int:
     rubric = load_rubric(args.rubric)
+    say = _notes(args)
     if not table.is_table(args.human):
         raise DataError("--human must be a CSV/TSV/Excel file (a filled `sample` file "
                         "or the original data file)")
@@ -612,10 +620,10 @@ def _agreement(args) -> int:
     else:
         source = "ids are row numbers"
         ids = table.row_ids(tab, None)
-    print(source)
+    say(source)
     if source == "ids are row numbers":
-        print("ids are row numbers: this must be the same file, unedited, that "
-              "predict read")
+        say("ids are row numbers: this must be the same file, unedited, that "
+            "predict read")
     ids = [str(i) for i in ids]
     mapping = agreement.parse_map(args.map or [], rubric.labels)
     human, problems, skipped = {}, [], {}
@@ -631,7 +639,7 @@ def _agreement(args) -> int:
     pilot = _excluded_pilot(args)
     excluded = len(pilot & set(ids)) if args.exclude_pilot else 0
     if args.exclude_pilot:
-        print(f"excluded {excluded} pilot texts")
+        say(f"excluded {excluded} pilot texts")
     model = {str(i): v for i, v in votes.items() if str(i) not in pilot}
     labels_of = {str(i): labels_by_id[i] for i in votes}
     without_vote = {name: sum(1 for i, v in human[name].items()
