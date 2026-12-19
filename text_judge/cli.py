@@ -11,7 +11,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import agreement, codebook, config, data, estimate, export, pilot, report, runner, table, usage
+from . import (agreement, codebook, config, data, estimate, export, jobs, pilot, report,
+               runner, table, usage)
 from .codebook import CodebookError
 from .config import ConfigError
 from .data import DataError
@@ -1102,6 +1103,118 @@ def _add_copilot_cost(subparsers) -> None:
     p.set_defaults(func=_copilot_cost)
 
 
+def _start(args) -> int:
+    job_dir = jobs.create_job(args.predict_args, Path.cwd())
+    pid = jobs.spawn(job_dir)
+    print(f"job: {job_dir.name}")
+    print(f"log: {job_dir / 'log.txt'}")
+    print(f"started, pid {pid}")
+    print(f"check progress with: status {job_dir.name}")
+    print(f"stop it with: stop {job_dir.name}")
+    print("the job runs while this computer is on; if it sleeps, the job pauses "
+          "and continues when it wakes.")
+    return 0
+
+
+def _add_start(subparsers) -> None:
+    p = subparsers.add_parser(
+        "start", help="run predict in the background until it is complete",
+        description="Start `predict` as a background job that keeps going until "
+                    "the results are complete: after a rate limit or a call limit "
+                    "it waits and resumes by itself. Give it the same arguments "
+                    "as `predict` (but not --max-calls, --max-seconds or "
+                    "--keep-responses).")
+    p.add_argument("predict_args", nargs=argparse.REMAINDER, metavar="PREDICT_ARGS",
+                   help="the arguments of `predict`")
+    p.set_defaults(func=_start)
+
+
+def _fmt_eta(hours) -> str:
+    if hours is None:
+        return "unknown"
+    if hours < 1 / 60:
+        return "under a minute"
+    if hours < 1:
+        return f"about {round(hours * 60)} min"
+    return f"about {hours:.1f} h"
+
+
+def _job_line(st: dict) -> str:
+    total = st["pairs_total"] if st["pairs_total"] is not None else "?"
+    return f"{st['id']}  {st['status']}  {st['pairs_done']}/{total} pairs  {st['out']}"
+
+
+def _print_job(st: dict) -> None:
+    print(_job_line(st))
+    print(f"  engine: {st['engine']}  model: {st.get('model')}")
+    print(f"  attempts: {st.get('attempts')}  last exit: {st.get('last_exit')}")
+    if st.get("message"):
+        print(f"  message: {st['message']}")
+    if st["status"] == "waiting" and st.get("next_attempt_at"):
+        print(f"  next attempt at: {st['next_attempt_at']}")
+    print(f"  estimated time left: {_fmt_eta(st['eta_hours'])}")
+    print(f"  updated: {st.get('updated')}")
+    if st["log_tail"]:
+        print("  log:")
+        for line in st["log_tail"]:
+            print(f"    {line}")
+
+
+def _status(args) -> int:
+    if args.job:
+        st = jobs.job_status(jobs.find_job(args.job))
+        if args.json:
+            print(json.dumps(st, indent=2, ensure_ascii=False))
+        else:
+            _print_job(st)
+        return 0
+    listed = jobs.list_jobs()
+    if args.json:
+        print(json.dumps(listed, indent=2, ensure_ascii=False))
+    elif not listed:
+        print("no jobs")
+    else:
+        for st in listed:
+            print(_job_line(st))
+    return 0
+
+
+def _add_status(subparsers) -> None:
+    p = subparsers.add_parser(
+        "status", help="show the background jobs, or one in detail",
+        description="Without JOB, one line per background job, newest first. "
+                    "With JOB, every field, the estimated time left and the log tail.")
+    p.add_argument("job", nargs="?", metavar="JOB")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_status)
+
+
+def _stop(args) -> int:
+    st = jobs.stop_job(jobs.find_job(args.job))
+    _print_job(st)
+    return 0
+
+
+def _add_stop(subparsers) -> None:
+    p = subparsers.add_parser(
+        "stop", help="stop a background job",
+        description="Send SIGTERM to the job and to the host CLI it is running. "
+                    "`start` with the same arguments resumes it.")
+    p.add_argument("job", metavar="JOB")
+    p.set_defaults(func=_stop)
+
+
+def _job_run(args) -> int:
+    return jobs.run_job(args.job_dir)
+
+
+def _add_job_run(subparsers) -> None:
+    # No help= at all: help=SUPPRESS would print "==SUPPRESS==" in the command list.
+    p = subparsers.add_parser("_job-run")
+    p.add_argument("job_dir", metavar="JOB_DIR")
+    p.set_defaults(func=_job_run)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="text_judge",
@@ -1122,10 +1235,18 @@ def build_parser() -> argparse.ArgumentParser:
     _add_sample(subparsers)
     _add_agreement(subparsers)
     _add_review(subparsers)
+    _add_start(subparsers)
+    _add_status(subparsers)
+    _add_stop(subparsers)
+    _add_job_run(subparsers)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["start"] and argv[1:2] not in ([], ["--"], ["-h"], ["--help"]):
+        # argparse's REMAINDER cannot start with an option such as --input.
+        argv = ["start", "--", *argv[1:]]
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

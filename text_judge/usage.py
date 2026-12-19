@@ -28,8 +28,8 @@ WINDOW_5H = timedelta(hours=5)
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
-def ledger_path() -> Path:
-    """``$TEXT_JUDGE_STATE_DIR/usage.jsonl``, else the XDG state directory; created."""
+def state_dir() -> Path:
+    """``$TEXT_JUDGE_STATE_DIR``, else the XDG state directory; created."""
     env = os.environ.get("TEXT_JUDGE_STATE_DIR")
     if env:
         base = Path(env)
@@ -37,7 +37,12 @@ def ledger_path() -> Path:
         xdg = os.environ.get("XDG_STATE_HOME")
         base = (Path(xdg) if xdg else Path.home() / ".local" / "state") / "text-judge"
     base.mkdir(parents=True, exist_ok=True)
-    return base / "usage.jsonl"
+    return base
+
+
+def ledger_path() -> Path:
+    """``<state directory>/usage.jsonl``."""
+    return state_dir() / "usage.jsonl"
 
 
 def _now() -> datetime:

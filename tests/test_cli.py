@@ -1481,3 +1481,115 @@ def test_review_with_no_disagreements(workdir, tmp_path, capsys):
     text = (tmp_path / "review.csv").read_text(encoding="utf-8-sig").splitlines()
     assert text == ["tj_id,text,tj_votes,tj_label,tj_label_1,tj_label_2,tj_label_3,"
                     "reviewer_label,reviewer_note"]
+
+
+# --- background jobs: start, status, stop, _job-run ---------------------------
+
+from text_judge import jobs as jobsmod  # noqa: E402
+
+
+def predict_args(tmp_path, *extra):
+    return ["--input", str(write_input(tmp_path / "in.jsonl")),
+            "--rubric", str(RUBRIC_FILE), "--out", str(tmp_path / "res.jsonl"), *extra]
+
+
+def test_start_creates_and_spawns(workdir, tmp_path, monkeypatch, capsys):
+    spawned = []
+    monkeypatch.setattr(jobsmod, "spawn", lambda job_dir: spawned.append(job_dir) or 77)
+    assert cli.main(["start", *predict_args(tmp_path)]) == 0
+    (job_dir,) = spawned
+    out = capsys.readouterr().out
+    assert f"job: {job_dir.name}" in out
+    assert str(job_dir / "log.txt") in out
+    assert f"check progress with: status {job_dir.name}" in out
+    assert f"stop it with: stop {job_dir.name}" in out
+    assert "if it sleeps, the job pauses" in out
+    assert json.loads((job_dir / "job.json").read_text())["argv"][0] == "--input"
+
+
+def test_start_errors_start_nothing(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(jobsmod, "spawn",
+                        lambda job_dir: pytest.fail("must not start anything"))
+    assert cli.main(["start", *predict_args(tmp_path, "--max-calls", "3")]) == 2
+    assert "error:" in capsys.readouterr().err
+    assert cli.main(["start", "--bogus"]) == 2
+    assert "error: not valid predict arguments" in capsys.readouterr().err
+
+
+def test_status_lists_and_shows_jobs(workdir, tmp_path, monkeypatch, capsys):
+    assert cli.main(["status"]) == 0
+    assert "no jobs" in capsys.readouterr().out
+    monkeypatch.setattr(jobsmod, "spawn", lambda job_dir: 77)
+    cli.main(["start", *predict_args(tmp_path)])
+    job_id = capsys.readouterr().out.split()[1]
+    (tmp_path / "res.jsonl").write_text(
+        "".join(json.dumps({"id": i, "formulation": 0, "label": "delito",
+                            "time": f"2027-01-15T08:00:0{i}Z"}) + "\n"
+                for i in range(3)))
+    assert cli.main(["status"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert line.startswith(f"{job_id}  ")
+    assert "3/12 pairs" in line and line.endswith(str(tmp_path / "res.jsonl"))
+    assert cli.main(["status", job_id]) == 0
+    detail = capsys.readouterr().out
+    assert "estimated time left:" in detail and "engine:" in detail
+    assert cli.main(["status", job_id, "--json"]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d["id"] == job_id and d["pairs_done"] == 3 and d["pairs_total"] == 12
+    assert d["eta_hours"] is not None
+    assert cli.main(["status", "--json"]) == 0
+    assert [j["id"] for j in json.loads(capsys.readouterr().out)] == [job_id]
+
+
+def test_status_shows_died_and_waiting(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(jobsmod, "spawn", lambda job_dir: 77)
+    cli.main(["start", *predict_args(tmp_path)])
+    job_id = capsys.readouterr().out.split()[1]
+    job_dir = jobsmod.find_job(job_id)
+    monkeypatch.setattr(jobsmod.os, "kill", lambda pid, sig: None)
+    jobsmod.write_state(job_dir, status="waiting", pid=77,
+                        next_attempt_at="2027-01-15T08:10:00Z")
+    cli.main(["status", job_id])
+    assert "next attempt at: 2027-01-15T08:10:00Z" in capsys.readouterr().out
+
+    def gone(pid, sig):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(jobsmod.os, "kill", gone)
+    cli.main(["status", job_id])
+    assert f"{job_id}  died" in capsys.readouterr().out
+
+
+def test_status_unknown_job(workdir, capsys):
+    assert cli.main(["status", "nope"]) == 2
+    assert "error: unknown job: nope" in capsys.readouterr().err
+    assert cli.main(["stop", "nope"]) == 2
+    assert "error: unknown job: nope" in capsys.readouterr().err
+
+
+def test_stop_signals_the_group(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(jobsmod, "spawn", lambda job_dir: 77)
+    cli.main(["start", *predict_args(tmp_path)])
+    job_id = capsys.readouterr().out.split()[1]
+    jobsmod.write_state(jobsmod.find_job(job_id), status="running", pid=77)
+    killed = []
+    monkeypatch.setattr(jobsmod.os, "kill", lambda pid, sig: None)
+    monkeypatch.setattr(jobsmod.os, "killpg", lambda pg, sig: killed.append((pg, sig)))
+    assert cli.main(["stop", job_id]) == 0
+    assert killed == [(77, jobsmod.signal.SIGTERM)]
+    assert "stopping" in capsys.readouterr().out
+
+
+def test_job_run_calls_run_job(workdir, monkeypatch):
+    seen = []
+    monkeypatch.setattr(jobsmod, "run_job", lambda job_dir: seen.append(job_dir) or 5)
+    assert cli.main(["_job-run", "/some/dir"]) == 5
+    assert seen == ["/some/dir"]
+
+
+def test_job_run_is_hidden_from_help(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    out = capsys.readouterr().out
+    assert not [x for x in out.splitlines() if x.strip().startswith("_job-run")]
+    assert "start" in out and "status" in out

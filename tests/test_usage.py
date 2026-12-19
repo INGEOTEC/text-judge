@@ -225,3 +225,16 @@ def test_summary_sums_and_none():
 
 def test_summary_empty():
     assert summary([], now=NOW) == {"5h": [], "today": [], "7d": [], "all": []}
+
+
+def test_state_dir_env_and_xdg(tmp_path, monkeypatch):
+    from text_judge.usage import state_dir
+    assert state_dir() == tmp_path / "state"
+    monkeypatch.delenv("TEXT_JUDGE_STATE_DIR")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    assert state_dir() == tmp_path / "xdg" / "text-judge"
+    assert state_dir().is_dir()
+    assert ledger_path() == state_dir() / "usage.jsonl"
+    monkeypatch.delenv("XDG_STATE_HOME")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert state_dir() == tmp_path / "home" / ".local" / "state" / "text-judge"
