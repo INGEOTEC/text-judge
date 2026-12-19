@@ -98,8 +98,10 @@ def test_missing_file(tmp_path):
 def test_read_table_dispatch(tmp_path):
     assert table.is_table("A.CSV") and table.is_table("x.xlsx") and table.is_table("x.XLSM")
     assert not table.is_table("x.jsonl")
-    with pytest.raises(DataError, match="save the sheet as CSV"):
-        table.read_table("x.xlsx")
+    with pytest.raises(DataError, match="could not open"):
+        table.read_table(tmp_path / "x.xlsx")
+    with pytest.raises(DataError, match="--sheet applies to Excel files only"):
+        table.read_table(write(tmp_path / "a.csv", "a\n1\n"), sheet="Hoja1")
     with pytest.raises(DataError, match="save it as .xlsx or CSV"):
         table.read_table("x.xls")
     with pytest.raises(DataError, match="supported suffixes"):
@@ -179,3 +181,14 @@ def test_suggest_text_column():
               ("2", "y", ""), ("3", "z", "")])
     assert table.suggest_text_column(t) in {"id", "texto"}
     assert table.suggest_text_column(make([("", "", "")])) is None
+
+
+def test_read_table_xlsx_and_sheet(tmp_path):
+    from tests.test_xlsx import make_xlsx
+    path = make_xlsx(tmp_path / "a.xlsx", {"Hoja1": [["a"], ["uno"]],
+                                           "Hoja2": [["b"], ["dos"]]})
+    assert table.read_table(path).columns == ("a",)
+    assert table.read_table(path, "Hoja2").rows[0]["b"] == "dos"
+    assert table.read_records(path, "a") == [{"id": 1, "text": "uno"}]
+    with pytest.raises(DataError, match="--sheet apply"):
+        table.read_records(write(tmp_path / "a.jsonl", "{}"), sheet="Hoja1")

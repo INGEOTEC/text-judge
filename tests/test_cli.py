@@ -526,8 +526,11 @@ def test_columns(workdir, tmp_path, capsys):
 def test_columns_errors(workdir, tmp_path, capsys):
     assert cli.main(["columns", str(tmp_path / "nope.csv")]) == 2
     assert capsys.readouterr().err.startswith("error: ")
-    assert cli.main(["columns", str(tmp_path / "x.xlsx")]) == 2
-    assert "save the sheet as CSV" in capsys.readouterr().err
+    assert cli.main(["columns", str(tmp_path / "x.xls")]) == 2
+    assert "save it as .xlsx or CSV" in capsys.readouterr().err
+    assert cli.main(["columns", str(write_survey(tmp_path / "d.csv")),
+                     "--sheet", "Hoja1"]) == 2
+    assert "--sheet applies to Excel files only" in capsys.readouterr().err
 
 
 def write_survey_results(path, ids, model_id="claude-haiku-5-5", labels=None):
@@ -644,3 +647,81 @@ def test_report_gold_from_csv(workdir, tmp_path, capsys):
     assert "--gold-column" in capsys.readouterr().err
     assert cli.main(base + ["--gold-column", "nada"]) == 2
     assert "folio, respuesta, codigo, edad" in capsys.readouterr().err
+
+
+# --- Excel input ------------------------------------------------------------
+
+def write_workbook(path):
+    from tests.test_xlsx import make_xlsx
+    return make_xlsx(path, {
+        "Hoja1": [["folio", "respuesta", "codigo"],
+                  [7, "SECRETO uno robo", "delito"],
+                  [8, None, "no_delito"],
+                  [9, "SECRETO dos paseo", "no_delito"]],
+        "Hoja2": [["id", "texto"], ["a", "SECRETO otra hoja"]],
+    })
+
+
+def test_predict_from_xlsx(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(ENGINES, "claude", FakeClaude)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    path = write_workbook(tmp_path / "d.xlsx")
+    out = tmp_path / "o.jsonl"
+    argv = ["predict", "--input", str(path), "--text-column", "respuesta",
+            "--id-column", "folio", "--rubric", str(RUBRIC_FILE), "--out", str(out)]
+    assert cli.main(argv) == 0
+    assert {json.loads(x)["id"] for x in out.read_text().splitlines()} == {"7", "9"}
+    out2 = tmp_path / "o2.jsonl"
+    assert cli.main(["predict", "--input", str(path), "--sheet", "Hoja2",
+                     "--text-column", "texto", "--rubric", str(RUBRIC_FILE),
+                     "--out", str(out2)]) == 0
+    assert {json.loads(x)["id"] for x in out2.read_text().splitlines()} == {1}
+    capsys.readouterr()
+    assert cli.main(argv[:-2] + ["--sheet", "Nada", "--out", str(tmp_path / "o3.jsonl")]) == 2
+    assert "sheets: Hoja1, Hoja2" in capsys.readouterr().err
+
+
+def test_columns_xlsx(workdir, tmp_path, capsys):
+    path = write_workbook(tmp_path / "d.xlsx")
+    assert cli.main(["columns", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "sheets: Hoja1, Hoja2 (reading Hoja1)"
+    assert "rows: 3" in out and "suggested text column: respuesta" in out
+    assert "SECRETO" not in out
+    assert cli.main(["columns", str(path), "--sheet", "Hoja2", "--json"]) == 0
+    raw = capsys.readouterr().out
+    d = json.loads(raw)
+    assert d["sheets"] == ["Hoja1", "Hoja2"] and d["sheet"] == "Hoja2" and d["rows"] == 1
+    assert "SECRETO" not in raw
+
+
+def test_xlsx_bad_files_exit_2(workdir, tmp_path, capsys):
+    (tmp_path / "bad.xlsx").write_text("not a zip")
+    assert cli.main(["columns", str(tmp_path / "bad.xlsx")]) == 2
+    assert "not a valid .xlsx file" in capsys.readouterr().err
+    (tmp_path / "old.xls").write_bytes(b"\xd0\xcf\x11\xe0")
+    assert cli.main(["columns", str(tmp_path / "old.xls")]) == 2
+    assert "save it as .xlsx or CSV" in capsys.readouterr().err
+
+
+def test_export_from_xlsx(workdir, tmp_path, capsys):
+    path = write_workbook(tmp_path / "d.xlsx")
+    write_survey_results(tmp_path / "r.jsonl", ["7", "9"])
+    assert cli.main(["export", str(tmp_path / "r.jsonl"), "--input", str(path),
+                     "--id-column", "folio", "--rubric", str(RUBRIC_FILE),
+                     "--out", str(tmp_path / "o.csv")]) == 0
+    with open(tmp_path / "o.csv", encoding="utf-8-sig", newline="") as fh:
+        rows = list(_csv.DictReader(fh))
+    assert list(rows[0])[:3] == ["folio", "respuesta", "codigo"]
+    assert [r["tj_label"] for r in rows] == ["delito", "", "delito"]
+    assert [r["folio"] for r in rows] == ["7", "8", "9"]
+
+
+def test_report_gold_from_xlsx_sheet(workdir, tmp_path, capsys):
+    path = write_workbook(tmp_path / "d.xlsx")
+    write_survey_results(tmp_path / "r.jsonl", ["7", "9"],
+                         labels={("9", f): "no_delito" for f in (1, 2, 3)})
+    assert cli.main(["report", str(tmp_path / "r.jsonl"), "--rubric", str(RUBRIC_FILE),
+                     "--gold", str(path), "--gold-column", "codigo",
+                     "--id-column", "folio"]) == 0
+    assert "(n=2)" in capsys.readouterr().out

@@ -250,10 +250,12 @@ def _add_table_args(p) -> None:
                    help="the column with the ids (default: 1-based row numbers)")
     p.add_argument("--gold-column", metavar="NAME",
                    help="the column with the human labels")
+    p.add_argument("--sheet", metavar="NAME",
+                   help="the sheet of an Excel file (default: the first)")
 
 
 def _table_options(args) -> bool:
-    return bool(args.text_column or args.id_column or args.gold_column)
+    return bool(args.text_column or args.id_column or args.gold_column or args.sheet)
 
 
 def _predict(args) -> int:
@@ -273,7 +275,7 @@ def _predict(args) -> int:
         records = data.read_delitos_test(data.fetch_delitos())
     else:
         records = table.read_records(args.input, args.text_column, args.id_column,
-                                     args.gold_column)
+                                     args.gold_column, args.sheet)
     if args.limit is not None:
         records = records[:args.limit]
     engine = get_engine(settings.engine)(settings.model, timeout=args.timeout or 120)
@@ -318,7 +320,7 @@ def _add_predict(subparsers) -> None:
 
 
 def _gold_from_table(args) -> dict:
-    tab = table.read_table(args.gold)
+    tab = table.read_table(args.gold, args.sheet)
     if args.gold_column not in tab.columns:
         raise DataError(f"no column {args.gold_column!r} in {tab.source}; "
                         f"columns: {', '.join(tab.columns)}")
@@ -344,9 +346,9 @@ def _report(args) -> int:
                 raise DataError("--gold-column is required when --gold is a CSV/Excel file")
             gold = _gold_from_table(args)
         else:
-            if args.gold_column or args.id_column:
-                raise DataError("--gold-column/--id-column apply to CSV and Excel "
-                                "gold files only")
+            if args.gold_column or args.id_column or args.sheet:
+                raise DataError("--gold-column/--id-column/--sheet apply to CSV and "
+                                "Excel gold files only")
             gold = {r["id"]: r["gold"] for r in data.read_jsonl_input(args.gold)
                     if "gold" in r}
         if not gold:
@@ -385,6 +387,8 @@ def _add_report(subparsers) -> None:
     p.add_argument("--id-column", metavar="NAME",
                    help="the column of the --gold table with the ids "
                         "(default: 1-based row numbers)")
+    p.add_argument("--sheet", metavar="NAME",
+                   help="the sheet of the --gold Excel file (default: the first)")
     p.add_argument("--reference-delitos", action="store_true",
                    help="add the published Qwen3.5 reference (needs --dataset delitos)")
     p.add_argument("--json", action="store_true")
@@ -392,14 +396,24 @@ def _add_report(subparsers) -> None:
 
 
 def _columns(args) -> int:
-    tab = table.read_table(args.file)
+    tab = table.read_table(args.file, args.sheet)
     info = table.describe(tab)
     suggested = table.suggest_text_column(tab)
+    sheets = chosen = None
+    if Path(args.file).suffix.lower() in table.EXCEL_SUFFIXES:
+        from . import xlsx
+        sheets = xlsx.sheet_names(args.file)
+        chosen = args.sheet or sheets[0]
     if args.json:
-        print(json.dumps({"rows": len(tab.rows), "columns": info,
-                          "suggested_text_column": suggested},
-                         indent=2, ensure_ascii=False))
+        result = {"rows": len(tab.rows), "columns": info,
+                  "suggested_text_column": suggested}
+        if sheets is not None:
+            result["sheets"] = sheets
+            result["sheet"] = chosen
+        print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
+    if sheets is not None:
+        print(f"sheets: {', '.join(sheets)} (reading {chosen})")
     print(f"rows: {len(tab.rows)}")
     for c in info:
         print(f"{c['name']}  non-empty {c['non_empty']}  mean length "
@@ -417,6 +431,8 @@ def _add_columns(subparsers) -> None:
                     "distinct values, and suggest the column with the texts. It "
                     "never prints cell contents.")
     p.add_argument("file", metavar="FILE")
+    p.add_argument("--sheet", metavar="NAME",
+                   help="the sheet of an Excel file (default: the first)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_columns)
 
@@ -430,7 +446,7 @@ def _export(args) -> int:
         raise DataError("--out is the same file as --input; choose another name")
     if out.exists() and not args.force:
         raise DataError(f"{out} already exists; use --force to overwrite it")
-    tab = table.read_table(args.input)
+    tab = table.read_table(args.input, args.sheet)
     if args.text_column and args.text_column not in tab.columns:
         raise DataError(f"no column {args.text_column!r} in {tab.source}; "
                         f"columns: {', '.join(tab.columns)}")

@@ -94,13 +94,16 @@ def read_csv(path) -> Table:
     return Table(columns=tuple(header), rows=tuple(rows), source=str(path))
 
 
-def read_table(path) -> Table:
-    """Read a table, dispatching on the file suffix."""
+def read_table(path, sheet: str | None = None) -> Table:
+    """Read a table, dispatching on the file suffix (``sheet`` is for Excel only)."""
     suffix = Path(str(path)).suffix.lower()
+    if sheet is not None and suffix not in EXCEL_SUFFIXES:
+        raise DataError("--sheet applies to Excel files only")
     if suffix in CSV_SUFFIXES:
         return read_csv(path)
     if suffix in EXCEL_SUFFIXES:
-        raise DataError("cannot read .xlsx files yet; save the sheet as CSV")
+        from text_judge import xlsx   # imported here: xlsx needs Table from this module
+        return xlsx.read_xlsx(path, sheet)
     if suffix in (".xls", ".ods"):
         raise DataError(f"cannot read {path}: save it as .xlsx or CSV")
     raise DataError(f"cannot read {path}: unsupported file type; supported suffixes: "
@@ -160,13 +163,14 @@ def records_from_table(table: Table, text_column: str | None = None,
 
 
 def read_records(path, text_column: str | None = None, id_column: str | None = None,
-                 gold_column: str | None = None) -> list[dict]:
+                 gold_column: str | None = None, sheet: str | None = None) -> list[dict]:
     """Records from a table file, or from JSON lines when it is not a table."""
     if is_table(path):
-        return records_from_table(read_table(path), text_column, id_column, gold_column)
-    if text_column or id_column or gold_column:
-        raise DataError("--text-column/--id-column/--gold-column apply to CSV and "
-                        "Excel files only")
+        return records_from_table(read_table(path, sheet), text_column, id_column,
+                                  gold_column)
+    if text_column or id_column or gold_column or sheet:
+        raise DataError("--text-column/--id-column/--gold-column/--sheet apply to CSV "
+                        "and Excel files only")
     return data.read_jsonl_input(path)
 
 
