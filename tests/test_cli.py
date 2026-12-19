@@ -725,3 +725,124 @@ def test_report_gold_from_xlsx_sheet(workdir, tmp_path, capsys):
                      "--gold", str(path), "--gold-column", "codigo",
                      "--id-column", "folio"]) == 0
     assert "(n=2)" in capsys.readouterr().out
+
+
+# --- define and show-rubric -------------------------------------------------------
+
+def write_spec(path, **changes):
+    spec = {
+        "name": "tone",
+        "language": "en",
+        "task": "decide the tone of the message.",
+        "categories": [
+            {"label": "angry", "definition": "The author is angry."},
+            {"label": "happy", "definition": "The author is happy."},
+            {"label": "sad", "definition": "The author is sad."},
+            {"label": "other", "definition": "None of the above."},
+        ],
+        "fallback": "other",
+    }
+    spec.update(changes)
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    return path
+
+
+def test_define_writes_a_valid_rubric(workdir, tmp_path, capsys):
+    from text_judge.rubric import load_rubric
+    spec = write_spec(tmp_path / "spec.json")
+    out = tmp_path / "sub" / "rubric.json"
+    assert cli.main(["define", str(spec), "--out", str(out), "--k", "3"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == (f"wrote {out}: 3 formulations; labels angry, happy, sad, other; "
+                        "fallback other")
+    assert lines[1] == ("formulation 1: criteria order angry, happy, sad, other; "
+                        "options order angry, happy, sad, other")
+    assert lines[2].startswith("formulation 2: criteria order ")
+    assert lines[3].startswith("formulation 3: criteria order ")
+    assert "formulation 1:" in lines[4:]
+    assert "Verdict: [angry, happy, sad or other]" in lines
+    rubric = load_rubric(out)
+    assert rubric.k == 3 and rubric.explanation_key == "Brief explanation"
+    assert out.read_text(encoding="utf-8").endswith("}\n")
+
+
+def test_define_is_deterministic(workdir, tmp_path):
+    spec = write_spec(tmp_path / "spec.json")
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    assert cli.main(["define", str(spec), "--out", str(a)]) == 0
+    assert cli.main(["define", str(spec), "--out", str(b)]) == 0
+    assert a.read_bytes() == b.read_bytes()
+
+
+def test_define_refuses_to_overwrite(workdir, tmp_path, capsys):
+    spec = write_spec(tmp_path / "spec.json")
+    out = tmp_path / "rubric.json"
+    out.write_text("keep me")
+    assert cli.main(["define", str(spec), "--out", str(out)]) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert out.read_text() == "keep me"
+    assert cli.main(["define", str(spec), "--out", str(out), "--force"]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["name"] == "tone"
+
+
+def test_define_bad_k(workdir, tmp_path, capsys):
+    spec = write_spec(tmp_path / "spec.json", categories=[
+        {"label": "yes", "definition": "Yes."}, {"label": "no", "definition": "No."}],
+        fallback="no")
+    out = tmp_path / "rubric.json"
+    assert cli.main(["define", str(spec), "--out", str(out), "--k", "5"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "between 1 and 4" in err
+    assert not out.exists()
+    assert cli.main(["define", str(spec), "--out", str(out), "--k", "4"]) == 0
+    assert cli.main(["define", str(spec), "--out", str(out), "--k", "0",
+                     "--force"]) == 2
+
+
+def test_define_invalid_spec(workdir, tmp_path, capsys):
+    spec = write_spec(tmp_path / "spec.json", fallback="nothing")
+    assert cli.main(["define", str(spec), "--out", str(tmp_path / "r.json")]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "fallback" in err
+    spec = write_spec(tmp_path / "spec2.json", colour="red")
+    assert cli.main(["define", str(spec), "--out", str(tmp_path / "r.json")]) == 2
+    assert "unexpected keys: colour" in capsys.readouterr().err
+    assert cli.main(["define", str(tmp_path / "missing.json"),
+                     "--out", str(tmp_path / "r.json")]) == 2
+    assert "cannot be read" in capsys.readouterr().err
+
+
+def test_define_then_predict_and_report_with_four_labels(workdir, tmp_path, monkeypatch,
+                                                         capsys):
+    class Tone(FakeEngine):
+        name = "claude"
+        default_model = "haiku"
+
+    monkeypatch.setitem(ENGINES, "claude", Tone)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    spec = write_spec(tmp_path / "spec.json")
+    rubric = tmp_path / "rubric.json"
+    assert cli.main(["define", str(spec), "--out", str(rubric)]) == 0
+    out = tmp_path / "out.jsonl"
+    assert cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl", 2)),
+                     "--rubric", str(rubric), "--out", str(out)]) == 0
+    capsys.readouterr()
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert len(lines) == 6
+    assert {d["label"] for d in lines} == {"unk"}     # the fake says "Veredicto: delito"
+    assert cli.main(["report", str(out), "--rubric", str(rubric)]) == 0
+    text = capsys.readouterr().out
+    assert "formulation 1: angry 0.0000  happy 0.0000  sad 0.0000  other 0.0000" in text
+
+
+def test_show_rubric(workdir, tmp_path, capsys):
+    assert cli.main(["show-rubric", str(RUBRIC_FILE)]) == 0
+    first = capsys.readouterr().out
+    assert first.rstrip("\n").startswith("Eres un evaluador.")
+    assert "{text}" in first and "Veredicto: [delito o no_delito]" in first
+    assert cli.main(["show-rubric", str(RUBRIC_FILE), "--formulation", "3"]) == 0
+    assert "Veredicto: [no_delito o delito]" in capsys.readouterr().out
+    assert cli.main(["show-rubric", str(RUBRIC_FILE), "--formulation", "4"]) == 2
+    assert "1..3" in capsys.readouterr().err
+    assert cli.main(["show-rubric", str(tmp_path / "nope.json")]) == 2
+    assert capsys.readouterr().err.startswith("error: ")

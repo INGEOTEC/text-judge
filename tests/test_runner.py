@@ -279,3 +279,28 @@ def test_progress_every_20_calls(run, corpus):
     run(records=records)   # 30 calls
     progress = [m for m in run.logs if "calls/min" in m]
     assert len(progress) == 2   # at call 20 and at the end
+
+
+# --- three labels (multi-class) ---------------------------------------------------
+
+def test_predict_three_label_rubric(tmp_path, fake_clock, corpus):
+    from text_judge.rubric import Rubric
+    rubric = Rubric(
+        name="three", labels=("alpha", "beta", "gamma"), negative="gamma",
+        verdict_key="Verdict", explanation_key="Why",
+        formulations=("{text} [alpha, beta or gamma]", "{text} [gamma, beta or alpha]"))
+    engine = FakeEngine(script=[
+        "Verdict: [alpha, beta or gamma]\nVerdict: beta\nWhy: x",
+        "Verdict: gamma", "Verdict: alpha", "no verdict here",
+        "Verdict: [gamma, beta or alpha]\nVerdict: beta", "Verdict: gamma",
+        "Verdict: alpha", "Verdict: alpha",
+    ])
+    out = tmp_path / "results.jsonl"
+    code = predict(corpus, rubric, engine, out, settings=SETTINGS,
+                   sleep=fake_clock.sleep, clock=fake_clock.clock, log=lambda m: None)
+    assert code == EXIT_OK
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert [(d["id"], d["formulation"], d["label"]) for d in lines] == [
+        (0, 1, "beta"), (1, 1, "gamma"), (2, 1, "alpha"), (3, 1, "unk"),
+        (0, 2, "beta"), (1, 2, "gamma"), (2, 2, "alpha"), (3, 2, "alpha")]
+    assert all("Verdict" not in json.dumps(d) for d in lines)

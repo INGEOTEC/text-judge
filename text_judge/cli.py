@@ -10,7 +10,8 @@ import json
 import sys
 from pathlib import Path
 
-from . import config, data, export, report, runner, table, usage
+from . import codebook, config, data, export, report, runner, table, usage
+from .codebook import CodebookError
 from .config import ConfigError
 from .data import DataError
 from .engines import ENGINES, EngineError, get_engine
@@ -18,7 +19,8 @@ from .rubric import RubricError, load_rubric
 
 # Errors that main() turns into "error: <message>" and exit code 2.
 # Later issues add their own error classes here.
-_USER_ERRORS: tuple[type[Exception], ...] = (DataError, ConfigError, RubricError, EngineError)
+_USER_ERRORS: tuple[type[Exception], ...] = (
+    DataError, ConfigError, RubricError, EngineError, CodebookError)
 
 
 def _fetch_delitos(args) -> int:
@@ -488,6 +490,62 @@ def _add_export(subparsers) -> None:
     p.set_defaults(func=_export)
 
 
+def _define(args) -> int:
+    spec = codebook.load_spec(args.spec)
+    rubric = codebook.build_rubric(spec, args.k)
+    out = Path(args.out)
+    if out.exists() and not args.force:
+        raise CodebookError(f"{out} already exists; use --force to overwrite it")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rubric, indent=2, ensure_ascii=False) + "\n",
+                   encoding="utf-8")
+    load_rubric(out)
+    labels = rubric["labels"]
+    print(f"wrote {out}: {len(rubric['formulations'])} formulations; labels "
+          f"{', '.join(labels)}; fallback {rubric['negative']}")
+    for i, (items, options) in enumerate(codebook.orders(len(labels), args.k), start=1):
+        print(f"formulation {i}: criteria order {', '.join(labels[j] for j in items)}; "
+              f"options order {', '.join(labels[j] for j in options)}")
+    print()
+    print("formulation 1:")
+    print(rubric["formulations"][0])
+    return 0
+
+
+def _add_define(subparsers) -> None:
+    p = subparsers.add_parser(
+        "define", help="write a rubric from a codebook spec",
+        description="Turn a codebook spec (a JSON file with the task, the "
+                    "categories and their definitions) into a rubric whose "
+                    "formulations differ only in the order of the criteria and "
+                    "of the verdict options. Deterministic; no model is called.")
+    p.add_argument("spec", metavar="SPEC", help="the codebook spec JSON file")
+    p.add_argument("--out", required=True, metavar="RUBRIC", help="the rubric to write")
+    p.add_argument("--k", type=int, default=3,
+                   help="number of formulations (default 3)")
+    p.add_argument("--force", action="store_true", help="overwrite an existing --out")
+    p.set_defaults(func=_define)
+
+
+def _show_rubric(args) -> int:
+    rubric = load_rubric(args.rubric)
+    if not 1 <= args.formulation <= rubric.k:
+        raise RubricError(f"{args.rubric}: formulation must be in 1..{rubric.k}, "
+                          f"got {args.formulation}")
+    print(rubric.formulations[args.formulation - 1])
+    return 0
+
+
+def _add_show_rubric(subparsers) -> None:
+    p = subparsers.add_parser(
+        "show-rubric", help="print one formulation of a rubric",
+        description="Print formulation N of a rubric, with {text} left in place.")
+    p.add_argument("rubric", metavar="RUBRIC")
+    p.add_argument("--formulation", type=int, default=1, metavar="N",
+                   help="which formulation, 1-based (default 1)")
+    p.set_defaults(func=_show_rubric)
+
+
 COPILOT_COST_NOTE = ("note: exact only while nothing else uses this Copilot account; the "
                      "balance can update with a delay, so check again a few minutes "
                      "after the run with `copilot-cost` (add --refresh) to see the "
@@ -585,6 +643,8 @@ def build_parser() -> argparse.ArgumentParser:
     _add_columns(subparsers)
     _add_export(subparsers)
     _add_copilot_cost(subparsers)
+    _add_define(subparsers)
+    _add_show_rubric(subparsers)
     return parser
 
 

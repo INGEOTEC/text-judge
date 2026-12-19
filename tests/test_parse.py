@@ -51,3 +51,45 @@ def test_other_rubric(response, expected):
 
 def test_think_without_answer_is_unk():
     assert extract_label("<think>Veredicto: delito</think>", DELITOS) == "unk"
+
+
+THREE = Rubric(
+    name="three",
+    labels=("alpha", "beta_two", "gamma"),
+    negative="gamma",
+    verdict_key="Veredicto",
+    formulations=("{text}",),
+)
+
+
+@pytest.mark.parametrize("echo", [
+    "[alpha, beta_two o gamma]",
+    "[alpha, beta_two or gamma]",
+    "[alpha, beta_two, or gamma]",
+    "[alpha, beta_two y gamma]",
+    "[alpha / beta_two / gamma]",
+    "[alpha | beta_two | gamma]",
+    "[alpha o beta_two]",
+    "[gamma, beta two o alpha]",
+])
+def test_copied_format_line_with_a_list_is_ignored(echo):
+    assert extract_label(f"Veredicto: {echo}", THREE) == "unk"
+
+
+@pytest.mark.parametrize("echo", [
+    "[alpha, beta_two o gamma]",
+    "[alpha, beta_two or gamma]",
+    "[alpha / beta_two / gamma]",
+])
+def test_real_verdict_after_a_copied_list(echo):
+    response = f"Veredicto: {echo}\nVeredicto: beta_two\nExplicación breve: x"
+    assert extract_label(response, THREE) == "beta_two"
+
+
+@pytest.mark.parametrize("response, expected", [
+    ("Veredicto: [gamma]", "gamma"),
+    ("Veredicto: alpha", "alpha"),
+    ("**Veredicto:** beta two", "beta_two"),
+])
+def test_three_labels_plain_verdicts(response, expected):
+    assert extract_label(response, THREE) == expected

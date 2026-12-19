@@ -18,9 +18,10 @@ def _patterns(labels: tuple[str, ...], verdict_key: str):
     # Longest label first, so that "no_delito" is tried before "delito".
     ordered = sorted(labels, key=len, reverse=True)
     alts = "|".join(re.escape(label).replace("_", r"[\s_-]*") for label in ordered)
-    bracket = re.compile(
-        rf"(?i)\[\s*(?:{alts})\s+(?:o|or)\s+(?:{alts})\s*\]"
-    )
+    # A bracketed list of two or more labels: "[a o b]", "[a, b o c]",
+    # "[a, b, or c]", "[a / b / c]".
+    sep = r"(?:\s*,\s*(?:(?:o|or|y|and)\s+)?|\s+(?:o|or|y|and)\s+|\s*[/|]\s*)"
+    bracket = re.compile(rf"(?i)\[\s*(?:{alts})(?:{sep}(?:{alts}))+\s*\]")
     key = re.escape(verdict_key)
     verdict = re.compile(
         rf"(?i)\b{key}\s*\**\s*(?:es\b\s*)?:?\s*[\*\[\"'`\s]*({alts})\b"

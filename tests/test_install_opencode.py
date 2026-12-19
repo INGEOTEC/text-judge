@@ -13,7 +13,8 @@ SOURCES = sorted((ROOT / "commands").glob("*.md"))
 
 
 def test_the_commands_exist():
-    assert [p.name for p in SOURCES] == ["classify.md", "init.md"]
+    # Every plugin command is installed; later commands are added to this list.
+    assert {"classify.md", "define.md", "init.md"} <= {p.name for p in SOURCES}
 
 
 @pytest.mark.parametrize("source", SOURCES, ids=lambda p: p.name)
@@ -48,9 +49,10 @@ def test_render_without_frontmatter():
 def test_main_with_dest(tmp_path, capsys):
     dest = tmp_path / "out" / "text-judge"
     assert install.main(["--dest", str(dest)]) == 0
-    assert sorted(p.name for p in dest.iterdir()) == ["classify.md", "init.md"]
+    names = [p.name for p in SOURCES]
+    assert sorted(p.name for p in dest.iterdir()) == names
     printed = capsys.readouterr().out.splitlines()
-    assert printed == [str(dest / "classify.md"), str(dest / "init.md")]
+    assert printed == [str(dest / name) for name in names]
     for path in dest.iterdir():
         assert "${CLAUDE_PLUGIN_ROOT}" not in path.read_text(encoding="utf-8")
 
