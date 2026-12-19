@@ -93,3 +93,46 @@ def test_real_verdict_after_a_copied_list(echo):
 ])
 def test_three_labels_plain_verdicts(response, expected):
     assert extract_label(response, THREE) == expected
+
+
+# --- extract_explanation ----------------------------------------------------------
+
+from text_judge.parse import extract_explanation  # noqa: E402
+
+EXPL = Rubric(name="e", labels=("a", "b"), negative="b", verdict_key="Verdict",
+              formulations=("{text}",), explanation_key="Brief explanation")
+
+
+@pytest.mark.parametrize("response, expected", [
+    ("Verdict: a\nBrief explanation: It is a robbery.", "It is a robbery."),
+    ("Verdict: a\n**Brief explanation:** It is a robbery.", "It is a robbery."),
+    ("Verdict: a\n**Brief explanation**: It is a robbery.", "It is a robbery."),
+    ("Verdict: a\nBRIEF EXPLANATION: [It  is\ta robbery.]", "It is a robbery."),
+    ("Verdict: a\n> - Brief explanation: \"Quoted.\"", "Quoted."),
+    ("Verdict: a\nBrief explanation:\n\n  It is on the next line.\n", "It is on the next line."),
+    ("Verdict: a\nBrief explanation:", None),
+    ("<think>Brief explanation: hidden</think>\nVerdict: a\nBrief explanation: shown",
+     "shown"),
+    ("<think>Brief explanation: hidden</think>\nVerdict: a", None),
+    ("Brief explanation: first\nVerdict: a\nBrief explanation: last", "last"),
+    ("Verdict: a", None),
+    ("", None),
+])
+def test_extract_explanation(response, expected):
+    assert extract_explanation(response, EXPL) == expected
+
+
+def test_extract_explanation_without_a_key_is_none():
+    assert extract_explanation("Brief explanation: x", TOY) is None
+
+
+def test_extract_explanation_spanish_key():
+    assert extract_explanation("Veredicto: delito\nExplicación breve: Es un robo.",
+                               DELITOS) == "Es un robo."
+
+
+def test_extract_explanation_is_truncated():
+    out = extract_explanation("Brief explanation: " + "x" * 600, EXPL)
+    assert len(out) == 500 and out.endswith("…") and out[:-1] == "x" * 499
+    exact = extract_explanation("Brief explanation: " + "y" * 500, EXPL)
+    assert exact == "y" * 500

@@ -304,3 +304,98 @@ def test_predict_three_label_rubric(tmp_path, fake_clock, corpus):
         (0, 1, "beta"), (1, 1, "gamma"), (2, 1, "alpha"), (3, 1, "unk"),
         (0, 2, "beta"), (1, 2, "gamma"), (2, 2, "alpha"), (3, 2, "alpha")]
     assert all("Verdict" not in json.dumps(d) for d in lines)
+
+
+# --- explain and stats ------------------------------------------------------------
+
+
+def explained_rubric():
+    from dataclasses import replace
+    return replace(RUBRIC, explanation_key="Explicación breve")
+
+
+def test_explain_stores_the_sentence_and_never_the_reply(tmp_path, fake_clock, corpus):
+    reply = "Veredicto: delito\nExplicación breve: Describe un robo. SECRETO-LARGO"
+    engine = FakeEngine(script=[reply] * 12)
+    out = tmp_path / "r.jsonl"
+    code = predict(corpus, explained_rubric(), engine, out, settings=SETTINGS,
+                   sleep=fake_clock.sleep, clock=fake_clock.clock, log=lambda m: None,
+                   explain=True)
+    assert code == EXIT_OK
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert {d["explanation"] for d in lines} == {"Describe un robo. SECRETO-LARGO"}
+    assert "Veredicto" not in out.read_text()
+
+
+def test_explain_key_is_null_when_there_is_no_explanation(tmp_path, fake_clock, corpus):
+    out = tmp_path / "r.jsonl"
+    predict(corpus[:1], explained_rubric(), FakeEngine(), out, settings=SETTINGS,
+            sleep=fake_clock.sleep, clock=fake_clock.clock, log=lambda m: None,
+            explain=True)
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert lines and all("explanation" in d and d["explanation"] is None for d in lines)
+
+
+def test_without_explain_the_lines_are_as_before(run):
+    run()
+    assert all("explanation" not in d for d in run.lines())
+
+
+class SlowEngine(FakeEngine):
+    """Each call takes 3 fake seconds."""
+
+    def __init__(self, clock, **kw):
+        super().__init__(**kw)
+        self.clock = clock
+
+    def judge(self, prompt):
+        self.clock.now += 3
+        return super().judge(prompt)
+
+
+def test_stats_on_completion(tmp_path, fake_clock, corpus):
+    engine = SlowEngine(fake_clock)
+    stats = {}
+    predict(corpus, RUBRIC, engine, tmp_path / "r.jsonl", settings=SETTINGS,
+            sleep=fake_clock.sleep, clock=fake_clock.clock, log=lambda m: None,
+            stats=stats)
+    assert stats["calls"] == 12 and stats["written"] == 12
+    assert stats["call_seconds"] == pytest.approx(36)        # the pauses are excluded
+    assert stats["elapsed_seconds"] == pytest.approx(36 + 11 * 2.0)
+    assert stats["input_tokens"] == 120 and stats["output_tokens"] == 24
+    assert stats["cost_usd"] is None and stats["credits"] is None
+
+
+def test_stats_on_a_budget_stop(tmp_path, fake_clock, corpus):
+    stats = {}
+    predict(corpus, RUBRIC, SlowEngine(fake_clock), tmp_path / "r.jsonl", settings=SETTINGS,
+            sleep=fake_clock.sleep, clock=fake_clock.clock, log=lambda m: None,
+            max_calls=5, stats=stats)
+    assert stats["calls"] == 5 and stats["written"] == 5
+    assert stats["call_seconds"] == pytest.approx(15)
+
+
+def test_stats_with_an_empty_work_list(tmp_path, fake_clock, corpus):
+    out = tmp_path / "r.jsonl"
+    kw = dict(settings=SETTINGS, sleep=fake_clock.sleep, clock=fake_clock.clock,
+              log=lambda m: None)
+    predict(corpus, RUBRIC, FakeEngine(), out, **kw)
+    stats = {"stale": 1}
+    predict(corpus, RUBRIC, FakeEngine(), out, stats=stats, **kw)
+    assert stats["calls"] == 0 and stats["written"] == 0
+    assert stats["input_tokens"] is None and stats["call_seconds"] == 0
+
+
+def test_stats_count_failed_calls(tmp_path, fake_clock, corpus):
+    class Failing(SlowEngine):
+        def judge(self, prompt):
+            self.clock.now += 3
+            raise EngineError("boom")
+
+    stats = {}
+    code = predict(corpus[:1], RUBRIC, Failing(fake_clock), tmp_path / "r.jsonl",
+                   settings=SETTINGS, sleep=fake_clock.sleep, clock=fake_clock.clock,
+                   log=lambda m: None, stats=stats)
+    assert code == EXIT_OK
+    assert stats["written"] == 0 and stats["calls"] == 9     # 3 pairs x 3 attempts
+    assert stats["call_seconds"] == pytest.approx(27)

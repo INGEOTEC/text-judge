@@ -846,3 +846,165 @@ def test_show_rubric(workdir, tmp_path, capsys):
     assert "1..3" in capsys.readouterr().err
     assert cli.main(["show-rubric", str(tmp_path / "nope.json")]) == 2
     assert capsys.readouterr().err.startswith("error: ")
+
+
+# --- predict --explain and pilot ----------------------------------------------------
+
+import hashlib  # noqa: E402,F401
+
+
+class Explaining(FakeClaude):
+    """Always answers delito with a one-sentence reason."""
+
+    def judge(self, prompt):
+        self.prompts.append(prompt)
+        return Reply(text="Veredicto: delito\nExplicación breve: Describe un robo.",
+                     model_id="fake-1", input_tokens=10, output_tokens=2, cost_usd=None)
+
+
+def survey_of(path, n):
+    lines = ["folio,respuesta"] + [f"{i},MENSAJE numero {i}" for i in range(1, n + 1)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_predict_explain(workdir, tmp_path, monkeypatch):
+    monkeypatch.setitem(ENGINES, "claude", Explaining)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = tmp_path / "o.jsonl"
+    assert cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl", 2)),
+                     "--rubric", str(RUBRIC_FILE), "--out", str(out), "--explain"]) == 0
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert len(lines) == 6
+    assert {d["explanation"] for d in lines} == {"Describe un robo."}
+    assert "Veredicto" not in out.read_text()
+
+
+def test_predict_without_explain_has_no_explanation_key(workdir, tmp_path, monkeypatch):
+    monkeypatch.setitem(ENGINES, "claude", Explaining)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = tmp_path / "o.jsonl"
+    cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl", 1)),
+              "--rubric", str(RUBRIC_FILE), "--out", str(out)])
+    assert all("explanation" not in json.loads(x) for x in out.read_text().splitlines())
+
+
+def rubric_without_explanation(tmp_path):
+    data = json.loads(RUBRIC_FILE.read_text(encoding="utf-8"))
+    del data["explanation_key"]
+    path = tmp_path / "plain.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_explain_needs_an_explanation_key(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(ENGINES, "claude", Explaining)
+    rubric = rubric_without_explanation(tmp_path)
+    out = tmp_path / "o.jsonl"
+    assert cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl", 1)),
+                     "--rubric", str(rubric), "--out", str(out), "--explain"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "has no explanation_key" in err
+    assert not out.exists()
+    assert cli.main(["pilot", "--input", str(survey_of(tmp_path / "d.csv", 3)),
+                     "--text-column", "respuesta", "--rubric", str(rubric),
+                     "--out-dir", str(tmp_path / "p")]) == 2
+    assert "has no explanation_key" in capsys.readouterr().err
+    assert not (tmp_path / "p").exists()
+
+
+def test_export_with_explanations(workdir, tmp_path, monkeypatch):
+    monkeypatch.setitem(ENGINES, "claude", Explaining)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    survey_of(tmp_path / "d.csv", 2)
+    res = tmp_path / "r.jsonl"
+    assert cli.main(["predict", "--input", str(tmp_path / "d.csv"), "--text-column",
+                     "respuesta", "--rubric", str(RUBRIC_FILE), "--out", str(res),
+                     "--explain"]) == 0
+    assert cli.main(["export", str(res), "--input", str(tmp_path / "d.csv"),
+                     "--rubric", str(RUBRIC_FILE), "--out", str(tmp_path / "o.csv")]) == 0
+    with open(tmp_path / "o.csv", encoding="utf-8-sig", newline="") as fh:
+        rows = list(_csv.DictReader(fh))
+    assert list(rows[0])[-3:] == ["tj_explanation_1", "tj_explanation_2", "tj_explanation_3"]
+    assert rows[0]["tj_explanation_2"] == "Describe un robo."
+
+
+def pilot_argv(tmp_path, *extra):
+    return ["pilot", "--input", str(tmp_path / "d.csv"), "--text-column", "respuesta",
+            "--id-column", "folio", "--rubric", str(RUBRIC_FILE),
+            "--out-dir", str(tmp_path / "pilot"), *extra]
+
+
+def test_pilot_end_to_end_and_resume(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(ENGINES, "claude", Explaining)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    survey_of(tmp_path / "d.csv", 40)
+    assert cli.main(pilot_argv(tmp_path, "--n", "5")) == 0
+    out = capsys.readouterr().out
+    from text_judge.rubric import load_rubric, rubric_digest
+    digest = rubric_digest(load_rubric(RUBRIC_FILE))
+    base = tmp_path / "pilot" / f"pilot-{digest}"
+    for suffix in (".jsonl", ".csv", ".json"):
+        assert base.with_suffix(suffix).is_file()
+    assert out.count("[id ") == 5
+    assert "  1 delito: Describe un robo." in out
+    assert "final labels: delito 5, no_delito 0" in out
+    assert f"table: {base.with_suffix('.csv')}" in out
+    assert f"summary: {base.with_suffix('.json')}" in out
+    assert len(base.with_suffix(".jsonl").read_text().splitlines()) == 15
+    summary = json.loads(base.with_suffix(".json").read_text())
+    assert summary["calls"] == 15 and summary["n_texts"] == 5 and summary["k"] == 3
+    assert summary["input_tokens_per_call"] == 10 and summary["seconds_per_call"] >= 0
+    with open(base.with_suffix(".csv"), "rb") as fh:
+        assert fh.read(3) == b"\xef\xbb\xbf"
+    first_ids = sorted({json.loads(x)["id"] for x in base.with_suffix(".jsonl")
+                        .read_text().splitlines()})
+    before = base.with_suffix(".json").read_text()
+
+    # the same command again: same texts, no new calls, the measurement is kept
+    assert cli.main(pilot_argv(tmp_path, "--n", "5")) == 0
+    assert capsys.readouterr().out.count("[id ") == 5
+    assert len(base.with_suffix(".jsonl").read_text().splitlines()) == 15
+    assert base.with_suffix(".json").read_text() == before
+    assert first_ids == sorted({json.loads(x)["id"] for x in base.with_suffix(".jsonl")
+                                .read_text().splitlines()})
+
+
+def test_pilot_incomplete_then_complete(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(ENGINES, "claude", Explaining)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    survey_of(tmp_path / "d.csv", 4)
+    assert cli.main(pilot_argv(tmp_path, "--n", "2", "--max-seconds", "0")) == 0
+    out = capsys.readouterr().out
+    assert "pilot incomplete; run the same command again" in out and "[id " not in out
+    assert not list((tmp_path / "pilot").glob("*.csv"))
+    assert cli.main(pilot_argv(tmp_path, "--n", "2")) == 0
+    out = capsys.readouterr().out
+    assert "pilot incomplete" not in out and out.count("[id ") == 2
+
+
+def test_editing_the_rubric_starts_a_new_pilot(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(ENGINES, "claude", Explaining)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    survey_of(tmp_path / "d.csv", 3)
+    cli.main(pilot_argv(tmp_path, "--n", "2"))
+    data = json.loads(RUBRIC_FILE.read_text(encoding="utf-8"))
+    data["formulations"][0] += " "
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps(data), encoding="utf-8")
+    argv = pilot_argv(tmp_path, "--n", "2")
+    argv[argv.index(str(RUBRIC_FILE))] = str(edited)
+    assert cli.main(argv) == 0
+    assert len(list((tmp_path / "pilot").glob("*.jsonl"))) == 2
+    assert len(list((tmp_path / "pilot").glob("*.json"))) == 2
+
+
+def test_pilot_bad_input(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(ENGINES, "claude", Explaining)
+    survey_of(tmp_path / "d.csv", 3)
+    argv = pilot_argv(tmp_path)
+    argv[argv.index("respuesta")] = "nope"
+    assert cli.main(argv) == 2
+    assert "no column 'nope'" in capsys.readouterr().err
+    assert cli.main(pilot_argv(tmp_path, "--n", "0")) == 2
+    assert "--n" in capsys.readouterr().err

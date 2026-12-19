@@ -7,6 +7,7 @@ verdict.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -113,3 +114,15 @@ def render(rubric: Rubric, k: int, text: str) -> str:
     if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= rubric.k:
         raise ValueError(f"k must be an integer in 1..{rubric.k}, got {k!r}")
     return rubric.formulations[k - 1].replace("{text}", text)
+
+
+def rubric_digest(rubric: Rubric) -> str:
+    """12 hex characters that identify the content of a rubric.
+
+    Editing a rubric changes the digest, so files named after it (the pilot's)
+    never mix results of two different codebooks.
+    """
+    payload = json.dumps(
+        [rubric.name, list(rubric.labels), rubric.negative, rubric.verdict_key,
+         list(rubric.formulations), rubric.explanation_key], ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]

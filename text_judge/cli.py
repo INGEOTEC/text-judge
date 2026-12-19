@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import codebook, config, data, export, report, runner, table, usage
+from . import codebook, config, data, export, pilot, report, runner, table, usage
 from .codebook import CodebookError
 from .config import ConfigError
 from .data import DataError
@@ -260,16 +260,28 @@ def _table_options(args) -> bool:
     return bool(args.text_column or args.id_column or args.gold_column or args.sheet)
 
 
-def _predict(args) -> int:
+def _run_settings(args):
     cfg = config.load()
     try:
-        settings = config.resolve_run(cfg, args.engine, args.model, args.pause)
+        return config.resolve_run(cfg, args.engine, args.model, args.pause)
     except ConfigError as exc:
         if (args.engine or cfg.values["engine"]) == "opencode" and "no model" in str(exc):
             raise ConfigError(f"{exc} (list the models you can use with "
                               "`opencode models`)") from None
         raise
+
+
+def _need_explanation_key(rubric, path) -> None:
+    if rubric.explanation_key is None:
+        raise RubricError(f"{path} has no explanation_key; add one or run without "
+                          "--explain")
+
+
+def _predict(args) -> int:
+    settings = _run_settings(args)
     rubric = load_rubric(args.rubric)
+    if args.explain:
+        _need_explanation_key(rubric, args.rubric)
     if args.dataset:
         if _table_options(args):
             raise DataError("--text-column/--id-column/--gold-column cannot be "
@@ -287,7 +299,7 @@ def _predict(args) -> int:
     return runner.predict(
         records, rubric, engine, args.out, settings=settings,
         max_calls=args.max_calls, max_seconds=args.max_seconds,
-        keep_responses=args.keep_responses)
+        keep_responses=args.keep_responses, explain=args.explain)
 
 
 def _add_predict(subparsers) -> None:
@@ -318,7 +330,77 @@ def _add_predict(subparsers) -> None:
                    help="also save the raw replies to this file (for debugging)")
     p.add_argument("--timeout", type=float, metavar="S",
                    help="seconds before one call is abandoned (default 120)")
+    p.add_argument("--explain", action="store_true",
+                   help="also store the one-sentence explanation of each label "
+                        "(the rubric needs an explanation_key)")
     p.set_defaults(func=_predict)
+
+
+def _pilot(args) -> int:
+    settings = _run_settings(args)
+    rubric = load_rubric(args.rubric)
+    _need_explanation_key(rubric, args.rubric)
+    if args.n < 1:
+        raise DataError("--n must be at least 1")
+    records = table.read_records(args.input, args.text_column, args.id_column,
+                                 args.gold_column, args.sheet)
+    sample = pilot.pick(records, args.n, args.seed)
+    if not sample:
+        raise DataError(f"no texts in {args.input}")
+    files = pilot.paths(args.out_dir, rubric)
+    Path(args.out_dir).mkdir(parents=True, exist_ok=True)
+    engine = get_engine(settings.engine)(settings.model, timeout=args.timeout or 120)
+    stats: dict = {}
+    code = runner.predict(sample, rubric, engine, files["results"], settings=settings,
+                          max_seconds=args.max_seconds, explain=True, stats=stats)
+    if stats.get("calls", 0) > 0:
+        files["summary"].write_text(
+            json.dumps(pilot.summary(stats, settings, engine, rubric, len(sample)),
+                       indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    done = runner.load_done(files["results"])
+    if not all((rec["id"], k) in done for rec in sample for k in range(1, rubric.k + 1)):
+        print("pilot incomplete; run the same command again")
+        return code
+    by_model = report.load_results(files["results"])
+    if len(by_model) > 1:
+        raise DataError(f"{files['results']} holds results of several models; delete "
+                        "it or choose another --out-dir to pilot with one model")
+    labels_by_id = export.pick_model(by_model)
+    explanations = export.load_explanations(files["results"])
+    rows = pilot.pilot_rows(sample, labels_by_id, explanations, rubric)
+    export.write_csv(files["table"], pilot.columns(rubric), rows)
+    print(pilot.format_pilot(rows, rubric))
+    print()
+    print(f"table: {files['table']}")
+    print(f"summary: {files['summary']}")
+    return code
+
+
+def _add_pilot(subparsers) -> None:
+    p = subparsers.add_parser(
+        "pilot", help="label a small sample with explanations, to read and adjust",
+        description="Label a random sample (default 25 texts) with every formulation "
+                    "and the model's one-sentence explanations, then print each text "
+                    "with its labels and reasons. Files named after the rubric's "
+                    "digest are written to --out-dir: an edited rubric starts a new "
+                    "pilot, an unchanged one resumes. The printed texts are the one "
+                    "place where texts reach the conversation.")
+    p.add_argument("--input", required=True, metavar="FILE",
+                   help="a CSV/TSV/Excel file, or JSON lines with id and text")
+    _add_table_args(p)
+    p.add_argument("--rubric", required=True, metavar="FILE")
+    p.add_argument("--n", type=int, default=25, help="texts in the sample (default 25)")
+    p.add_argument("--seed", type=int, default=0, help="seed of the sample (default 0)")
+    p.add_argument("--out-dir", default="text-judge-pilot", metavar="DIR",
+                   help="where the pilot files go (default text-judge-pilot)")
+    p.add_argument("--engine", help="override the configured engine")
+    p.add_argument("--model", help="override the configured model")
+    p.add_argument("--pause", type=float, help="seconds between calls")
+    p.add_argument("--timeout", type=float, metavar="S",
+                   help="seconds before one call is abandoned (default 120)")
+    p.add_argument("--max-seconds", type=float, metavar="S",
+                   help="stop (exit 0) after S seconds in this invocation")
+    p.set_defaults(func=_pilot)
 
 
 def _gold_from_table(args) -> dict:
@@ -461,7 +543,8 @@ def _export(args) -> int:
     except OSError as exc:
         raise DataError(f"cannot read {args.results}: {exc}") from exc
     labels_by_id = export.pick_model(by_model, args.model_id)
-    columns, rows = export.export_table(tab, ids, labels_by_id, rubric)
+    explanations = export.load_explanations(args.results, args.model_id)
+    columns, rows = export.export_table(tab, ids, labels_by_id, rubric, explanations)
     export.write_csv(out, columns, rows, bom=not args.no_bom)
     labelled = sum(1 for r in rows if r["tj_label"] != "")
     disagree = sum(1 for r in rows if r["tj_agree"] == "0")
@@ -645,6 +728,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_copilot_cost(subparsers)
     _add_define(subparsers)
     _add_show_rubric(subparsers)
+    _add_pilot(subparsers)
     return parser
 
 

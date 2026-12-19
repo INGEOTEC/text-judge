@@ -43,3 +43,39 @@ def extract_label(response: str, rubric: Rubric) -> str:
         if _norm(label) == last:
             return label
     return UNK
+
+
+_EXPLANATION_MAX = 500
+_STRIP = " \t\r\n*_[]\"'`“”‘’«»"
+
+
+def _clean_explanation(text: str) -> str:
+    text = " ".join(text.strip(_STRIP).split())
+    if len(text) > _EXPLANATION_MAX:
+        text = text[:_EXPLANATION_MAX - 1] + "…"
+    return text
+
+
+def extract_explanation(response: str, rubric: Rubric) -> str | None:
+    """The sentence after the explanation key, or ``None`` when there is none.
+
+    Only the text after the last ``</think>`` is read. The last line that starts
+    with the key wins; when nothing follows the key on its line, the next
+    non-empty line is used. The result is at most 500 characters.
+    """
+    if rubric.explanation_key is None:
+        return None
+    pattern = re.compile(
+        rf"(?i)^[\s>*_#-]*{re.escape(rubric.explanation_key)}[\s*_]*:[\s*_]*(.*)$")
+    lines = response.split("</think>")[-1].splitlines()
+    found = None
+    for i, line in enumerate(lines):
+        m = pattern.match(line)
+        if not m:
+            continue
+        rest = _clean_explanation(m.group(1))
+        if not rest:
+            rest = next((_clean_explanation(x) for x in lines[i + 1:]
+                         if _clean_explanation(x)), "")
+        found = rest
+    return found or None

@@ -8,6 +8,7 @@ rename.
 from __future__ import annotations
 
 import csv
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -61,15 +62,54 @@ def vote_summary(item: dict, rubric: Rubric) -> dict:
     }
 
 
-def added_columns(rubric: Rubric) -> list[str]:
-    return (["tj_id", "tj_label", "tj_agree", "tj_votes"]
-            + [f"tj_label_{f}" for f in range(1, rubric.k + 1)])
+def load_explanations(path, model_id: str | None = None) -> dict:
+    """``{id: {formulation: str | None}}`` of the model ``pick_model`` would choose.
+
+    Only result lines with an ``explanation`` key count (``predict --explain``
+    writes it, possibly as ``null``). The result is empty when there are none.
+    """
+    by_model: dict = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+                key = (d["engine"], d.get("model_id") or d["model"])
+                ident, formulation = d["id"], d["formulation"]
+                hash(ident)
+            except (ValueError, KeyError, TypeError):
+                continue
+            if ("explanation" not in d or isinstance(formulation, bool)
+                    or not isinstance(formulation, int)
+                    or not isinstance(d["explanation"], (str, type(None)))):
+                continue
+            by_model.setdefault(key, {}).setdefault(ident, {})[formulation] = d["explanation"]
+    if not by_model:
+        return {}
+    # Models without explanations must not change the rule of which model is chosen.
+    labelled = report.load_results(path)
+    chosen = pick_model(labelled, model_id)
+    for key, labels in labelled.items():
+        if labels is chosen:
+            return by_model.get(key, {})
+    return {}
 
 
-def export_table(table: Table, ids: list, labels_by_id: dict,
-                 rubric: Rubric) -> tuple[list[str], list[dict]]:
-    """``(columns, rows)``: the table in its order, then the ``tj_`` columns."""
-    extra = added_columns(rubric)
+def added_columns(rubric: Rubric, explanations: bool = False) -> list[str]:
+    columns = (["tj_id", "tj_label", "tj_agree", "tj_votes"]
+               + [f"tj_label_{f}" for f in range(1, rubric.k + 1)])
+    if explanations:
+        columns += [f"tj_explanation_{f}" for f in range(1, rubric.k + 1)]
+    return columns
+
+
+def export_table(table: Table, ids: list, labels_by_id: dict, rubric: Rubric,
+                 explanations: dict | None = None) -> tuple[list[str], list[dict]]:
+    """``(columns, rows)``: the table in its order, then the ``tj_`` columns.
+
+    A non-empty ``explanations`` (see ``load_explanations``) adds
+    ``tj_explanation_1..k`` after ``tj_label_k``.
+    """
+    extra = added_columns(rubric, bool(explanations))
     clash = [name for name in extra if name in table.columns]
     if clash:
         raise DataError(f"{table.source} already has the column(s) {', '.join(clash)}; "
@@ -90,6 +130,10 @@ def export_table(table: Table, ids: list, labels_by_id: dict,
             out["tj_label"] = out["tj_agree"] = out["tj_votes"] = ""
         for f in range(1, rubric.k + 1):
             out[f"tj_label_{f}"] = item.get(f, "") if item else ""
+        if explanations:
+            found = explanations.get(ident) or {}
+            for f in range(1, rubric.k + 1):
+                out[f"tj_explanation_{f}"] = found.get(f) or ""
         rows.append(out)
     return list(table.columns) + extra, rows
 

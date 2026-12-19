@@ -93,3 +93,58 @@ def test_write_csv_failure_leaves_nothing(tmp_path):
     with pytest.raises(ValueError):
         export.write_csv(d / "o.csv", ["a"], [{"zz": "1"}])
     assert list(d.iterdir()) == []
+
+
+# --- explanations -----------------------------------------------------------------
+
+import json  # noqa: E402
+
+
+def write_results(path, rows):
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def result(i, f, label, explanation="missing", model_id="m-1", engine="claude"):
+    d = {"id": i, "formulation": f, "label": label, "engine": engine,
+         "model": "m", "model_id": model_id}
+    if explanation != "missing":
+        d["explanation"] = explanation
+    return d
+
+
+def test_load_explanations(tmp_path):
+    path = tmp_path / "r.jsonl"
+    write_results(path, [result(1, 1, "a", "porque"), result(1, 2, "a", None),
+                         result(2, 1, "b", "otra")])
+    assert export.load_explanations(path) == {1: {1: "porque", 2: None}, 2: {1: "otra"}}
+
+
+def test_load_explanations_none_when_absent(tmp_path):
+    path = tmp_path / "r.jsonl"
+    write_results(path, [result(1, 1, "a")])
+    assert export.load_explanations(path) == {}
+
+
+def test_load_explanations_follows_the_model_rule(tmp_path):
+    path = tmp_path / "r.jsonl"
+    write_results(path, [result(1, 1, "a", "one", model_id="m-1"),
+                         result(1, 1, "b", "two", model_id="m-2", engine="copilot")])
+    with pytest.raises(DataError, match="--model-id"):
+        export.load_explanations(path)
+    assert export.load_explanations(path, "m-2") == {1: {1: "two"}}
+
+
+def test_export_table_with_explanations():
+    t = make_table()
+    labels = {1: {1: "a", 2: "a", 3: "b"}}
+    expl = {1: {1: "uno", 2: None, 3: "tres"}}
+    columns, rows = export.export_table(t, [1, 2, 3], labels, RUBRIC, expl)
+    assert columns[-6:] == ["tj_label_1", "tj_label_2", "tj_label_3",
+                            "tj_explanation_1", "tj_explanation_2", "tj_explanation_3"]
+    assert [rows[0][f"tj_explanation_{f}"] for f in (1, 2, 3)] == ["uno", "", "tres"]
+    assert rows[1]["tj_explanation_1"] == ""
+
+
+def test_export_table_without_explanations_is_unchanged():
+    columns, _ = export.export_table(make_table(), [1, 2, 3], {}, RUBRIC, {})
+    assert not any("explanation" in c for c in columns)
