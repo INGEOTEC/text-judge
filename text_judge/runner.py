@@ -184,7 +184,8 @@ def _predict(records, rubric, engine, out, *, settings, max_calls, max_seconds,
 
     if not out.exists() or out.stat().st_size == 0:
         log(f"note: each text is sent to the model provider behind "
-            f"{engine.name} ({engine.model}).")
+            f"{engine.name} ({engine.model}); run `privacy` for what is stored "
+            "and where.")
 
     # A run killed mid-write leaves a last line without a newline; end it, so the
     # next result is not glued to the garbage and lost.

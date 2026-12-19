@@ -11,7 +11,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import (agreement, codebook, config, data, estimate, export, jobs, pilot, report,
+from . import (agreement, codebook, config, data, estimate, export, jobs, pilot, privacy, report,
                runner, table, usage)
 from .codebook import CodebookError
 from .config import ConfigError
@@ -1215,6 +1215,25 @@ def _add_job_run(subparsers) -> None:
     p.set_defaults(func=_job_run)
 
 
+def _privacy(args) -> int:
+    cfg = config.load()
+    if args.json:
+        print(json.dumps(privacy.facts(cfg), indent=2, ensure_ascii=False))
+    else:
+        print(privacy.summary(cfg))
+    return 0
+
+
+def _add_privacy(subparsers) -> None:
+    p = subparsers.add_parser(
+        "privacy", help="say where the texts go and what is stored, with real paths",
+        description="Print the privacy statement with the actual paths of this "
+                    "computer: where the texts are sent, what text-judge stores "
+                    "and where. Nothing is created and no model is called.")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_privacy)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="text_judge",
@@ -1239,6 +1258,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_status(subparsers)
     _add_stop(subparsers)
     _add_job_run(subparsers)
+    _add_privacy(subparsers)
     return parser
 
 

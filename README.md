@@ -112,7 +112,10 @@ same command until it prints `complete:`.
 Every text is sent to the model provider behind the engine you chose; `predict`
 says so on the first run of a results file. The results file stores **labels
 only** (no text, no response). `--keep-responses FILE` is an explicit opt-in
-that also saves the raw replies, for debugging.
+that also saves the raw replies, for debugging. The full statement, with what
+is stored where and a paragraph for an ethics committee, is in
+[docs/privacy.md](docs/privacy.md); `privacy` prints it with the real paths of
+your computer.
 
 ### Example: the Delitos test set
 

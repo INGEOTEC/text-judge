@@ -78,7 +78,8 @@ def test_unk_is_recorded_and_counted(run):
 def test_privacy_note_once(run):
     run(max_calls=2)
     notes = [m for m in run.logs if m.startswith("note: each text is sent")]
-    assert notes == ["note: each text is sent to the model provider behind fake (m)."]
+    assert notes == ["note: each text is sent to the model provider behind fake (m); "
+                     "run `privacy` for what is stored and where."]
     run.logs.clear()
     run(max_calls=2)
     assert not [m for m in run.logs if m.startswith("note:")]
