@@ -1008,3 +1008,114 @@ def test_pilot_bad_input(workdir, tmp_path, monkeypatch, capsys):
     assert "no column 'nope'" in capsys.readouterr().err
     assert cli.main(pilot_argv(tmp_path, "--n", "0")) == 2
     assert "--n" in capsys.readouterr().err
+
+
+# --- estimate and the simpler init ---------------------------------------------------
+
+def no_engine(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("estimate must not use an engine")
+
+    monkeypatch.setattr(cli, "get_engine", boom)
+    monkeypatch.setattr(FakeEngine, "judge", boom)
+
+
+def write_pilot_summary(tmp_path, rubric_file=RUBRIC_FILE, **changes):
+    from text_judge.rubric import load_rubric, rubric_digest
+    summary = {"engine": "claude", "model": "haiku",
+               "digest": rubric_digest(load_rubric(rubric_file)), "seconds_per_call": 10.0,
+               "input_tokens_per_call": 600, "output_tokens_per_call": 40,
+               "cost_usd_per_call": None, "credits_per_call": None}
+    summary.update(changes)
+    d = tmp_path / "pilot"
+    d.mkdir(exist_ok=True)
+    path = d / f"pilot-{summary['digest']}.json"
+    path.write_text(json.dumps(summary), encoding="utf-8")
+    return d, path
+
+
+def estimate_argv(tmp_path, *extra):
+    return ["estimate", "--input", str(tmp_path / "d.csv"), "--text-column", "respuesta",
+            "--id-column", "folio", "--rubric", str(RUBRIC_FILE),
+            "--engine", "claude", "--model", "haiku", *extra]
+
+
+def test_estimate_with_pilot_dir(workdir, tmp_path, monkeypatch, capsys):
+    no_engine(monkeypatch)
+    survey_of(tmp_path / "d.csv", 50)
+    d, _ = write_pilot_summary(tmp_path)
+    assert cli.main(estimate_argv(tmp_path, "--pilot-dir", str(d))) == 0
+    out = capsys.readouterr().out
+    assert "texts to label: 50 (3 formulations each)" in out
+    assert "calls still to make: 150" in out
+    assert "10.0 s per call measured in the pilot, plus a 2 s pause" in out
+    assert "tokens: about 90,000 input and 6,000 output (from the pilot)" in out
+    assert "warning" not in out
+
+
+def test_estimate_json_with_limits_and_out(workdir, tmp_path, monkeypatch, capsys):
+    no_engine(monkeypatch)
+    survey_of(tmp_path / "d.csv", 50)
+    _, path = write_pilot_summary(tmp_path)
+    cfgmod.set_value(cfgmod.global_path(), "limits.claude.calls_per_5h", 10)
+    results = tmp_path / "r.jsonl"
+    results.write_text("".join(
+        json.dumps({"id": str(i), "formulation": 1}) + "\n" for i in (1, 2, 3)) +
+        json.dumps({"id": "999", "formulation": 1}) + "\n")      # not in the input
+    assert cli.main(estimate_argv(tmp_path, "--pilot", str(path), "--out", str(results),
+                                  "--json")) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["calls"] == 147 and data["done_pairs"] == 3
+    assert data["hours"] == (15 - 1) * 5 and data["limited_by"] == "calls_per_5h"
+    assert data["engine"] == "claude" and data["model"] == "haiku"
+    assert data["warnings"] == []
+
+
+def test_estimate_without_a_pilot(workdir, tmp_path, monkeypatch, capsys):
+    no_engine(monkeypatch)
+    survey_of(tmp_path / "d.csv", 5)
+    assert cli.main(estimate_argv(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "a rough guess of 10 s per call" in out
+    assert "tokens and cost: unknown until a pilot runs" in out
+    d = tmp_path / "empty"
+    d.mkdir()
+    assert cli.main(estimate_argv(tmp_path, "--pilot-dir", str(d))) == 0
+    out = capsys.readouterr().out
+    assert f"no pilot for this rubric in {d}" in out and "rough guess" in out
+
+
+def test_estimate_warnings(workdir, tmp_path, monkeypatch, capsys):
+    no_engine(monkeypatch)
+    survey_of(tmp_path / "d.csv", 5)
+    _, path = write_pilot_summary(tmp_path, engine="copilot", model="gpt")
+    assert cli.main(estimate_argv(tmp_path, "--pilot", str(path))) == 0
+    assert ("warning: the pilot measured copilot/gpt, the run will use claude/haiku"
+            in capsys.readouterr().out)
+    _, path = write_pilot_summary(tmp_path, digest="0123456789ab")
+    assert cli.main(estimate_argv(tmp_path, "--pilot", str(path), "--json")) == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == [
+        "warning: the pilot used a different version of the rubric"]
+    assert cli.main(estimate_argv(tmp_path, "--pilot", str(path))) == 0
+    assert "warning: the pilot used a different version of the rubric" in \
+        capsys.readouterr().out
+
+
+def test_estimate_errors(workdir, tmp_path, monkeypatch, capsys):
+    no_engine(monkeypatch)
+    survey_of(tmp_path / "d.csv", 5)
+    assert cli.main(estimate_argv(tmp_path, "--pilot", str(tmp_path / "no.json"))) == 2
+    assert capsys.readouterr().err.startswith("error: cannot read the pilot summary")
+    with pytest.raises(SystemExit):
+        cli.main(estimate_argv(tmp_path, "--pilot", "a", "--pilot-dir", "b"))
+
+
+def test_init_command_hides_pause_and_limits_behind_advanced():
+    text = (Path(__file__).resolve().parent.parent / "commands" / "init.md").read_text(
+        encoding="utf-8")
+    front = text.split("---")[1]
+    assert 'argument-hint: "[--project] [--advanced]"' in front
+    body = text.split("---", 2)[2]
+    assert "only with `--advanced`: `pause <seconds>`" in body
+    assert "CLI config set" in body
+    assert "/text-judge:init --advanced" in body

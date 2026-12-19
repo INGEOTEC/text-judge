@@ -10,12 +10,12 @@ import json
 import sys
 from pathlib import Path
 
-from . import codebook, config, data, export, pilot, report, runner, table, usage
+from . import codebook, config, data, estimate, export, pilot, report, runner, table, usage
 from .codebook import CodebookError
 from .config import ConfigError
 from .data import DataError
 from .engines import ENGINES, EngineError, get_engine
-from .rubric import RubricError, load_rubric
+from .rubric import RubricError, load_rubric, rubric_digest
 
 # Errors that main() turns into "error: <message>" and exit code 2.
 # Later issues add their own error classes here.
@@ -403,6 +403,64 @@ def _add_pilot(subparsers) -> None:
     p.set_defaults(func=_pilot)
 
 
+def _estimate(args) -> int:
+    settings = _run_settings(args)
+    rubric = load_rubric(args.rubric)
+    records = table.read_records(args.input, args.text_column, args.id_column,
+                                 args.gold_column, args.sheet)
+    ids = {rec["id"] for rec in records}
+    done = 0
+    if args.out:
+        done = sum(1 for ident, _ in runner.load_done(args.out) if ident in ids)
+    pilot_summary, notes = None, []
+    if args.pilot:
+        pilot_summary = estimate.read_pilot(args.pilot)
+    elif args.pilot_dir:
+        path = Path(args.pilot_dir) / f"pilot-{rubric_digest(rubric)}.json"
+        if path.is_file():
+            pilot_summary = estimate.read_pilot(path)
+        else:
+            notes.append(f"no pilot for this rubric in {args.pilot_dir}")
+    if pilot_summary and pilot_summary.get("digest") != rubric_digest(rubric):
+        notes.append("warning: the pilot used a different version of the rubric")
+    result = estimate.estimate(len(records), rubric.k, done, pause=settings.pause,
+                               limits=settings.limits, pilot=pilot_summary)
+    warnings = notes + estimate.pilot_warnings(pilot_summary, settings.engine,
+                                               settings.model)
+    if args.json:
+        print(json.dumps({**result, "engine": settings.engine, "model": settings.model,
+                          "warnings": warnings}, indent=2, ensure_ascii=False))
+        return 0
+    for note in notes:
+        print(note)
+    print(estimate.format_estimate(result, engine=settings.engine, model=settings.model,
+                                   pilot=pilot_summary))
+    return 0
+
+
+def _add_estimate(subparsers) -> None:
+    p = subparsers.add_parser(
+        "estimate", help="how long a full run takes and what it spends",
+        description="Estimate the time, tokens and cost of labelling a whole file, "
+                    "from the summary a pilot measured. It reads local files only: "
+                    "no model is called and no balance is read.")
+    p.add_argument("--input", required=True, metavar="FILE",
+                   help="a CSV/TSV/Excel file, or JSON lines with id and text")
+    _add_table_args(p)
+    p.add_argument("--rubric", required=True, metavar="FILE")
+    pilot_src = p.add_mutually_exclusive_group()
+    pilot_src.add_argument("--pilot-dir", metavar="DIR",
+                           help="the --out-dir of `pilot`: read the summary of this rubric")
+    pilot_src.add_argument("--pilot", metavar="FILE", help="a pilot summary JSON file")
+    p.add_argument("--out", metavar="RESULTS",
+                   help="the results file of a run in progress: its pairs are not counted")
+    p.add_argument("--engine", help="the engine the run will use")
+    p.add_argument("--model", help="the model the run will use")
+    p.add_argument("--pause", type=float, help="seconds between calls")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_estimate)
+
+
 def _gold_from_table(args) -> dict:
     tab = table.read_table(args.gold, args.sheet)
     if args.gold_column not in tab.columns:
@@ -729,6 +787,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_define(subparsers)
     _add_show_rubric(subparsers)
     _add_pilot(subparsers)
+    _add_estimate(subparsers)
     return parser
 
 
