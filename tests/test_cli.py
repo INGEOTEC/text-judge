@@ -444,3 +444,203 @@ def test_predict_opencode_unlisted_model_is_refused_before_any_call(
     assert "nope/x" in capsys.readouterr().err
     assert [json.loads(x) for x in log.read_text().splitlines()] == [["models"]]
     assert not out.exists()
+
+
+# --- CSV input, columns, export ---------------------------------------------
+
+import csv as _csv  # noqa: E402
+
+
+def write_survey(path, encoding="utf-8"):
+    path.write_bytes(
+        ("folio,respuesta,codigo,edad\n"
+         "007,SECRETO uno robo,delito,30\n"
+         "008,,no_delito,41\n"
+         "009,\"SECRETO dos\nlinea\",no_delito,52\n"
+         "010,SECRETO tres paseo,delito,\n").encode(encoding))
+    return path
+
+
+def test_predict_from_csv(workdir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(ENGINES, "claude", FakeClaude)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = tmp_path / "o.jsonl"
+    argv = ["predict", "--input", str(write_survey(tmp_path / "d.csv")),
+            "--text-column", "respuesta", "--rubric", str(RUBRIC_FILE), "--out", str(out)]
+    assert cli.main(argv) == 0
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert len(lines) == 9    # three non-empty texts x 3 formulations
+    assert {d["id"] for d in lines} == {1, 3, 4}   # row numbers, the empty row 2 not renumbered
+    assert "SECRETO" not in out.read_text()
+    assert "complete: 9/9 pairs" in capsys.readouterr().out
+
+
+def test_predict_from_csv_id_column(workdir, tmp_path, monkeypatch):
+    monkeypatch.setitem(ENGINES, "claude", FakeClaude)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = tmp_path / "o.jsonl"
+    assert cli.main(["predict", "--input", str(write_survey(tmp_path / "d.csv")),
+                     "--text-column", "respuesta", "--id-column", "folio",
+                     "--rubric", str(RUBRIC_FILE), "--out", str(out)]) == 0
+    assert {json.loads(x)["id"] for x in out.read_text().splitlines()} == {"007", "009", "010"}
+
+
+def test_predict_from_csv_errors(workdir, tmp_path, capsys):
+    base = ["predict", "--input", str(write_survey(tmp_path / "d.csv")),
+            "--rubric", str(RUBRIC_FILE), "--out", str(tmp_path / "o.jsonl")]
+    assert cli.main(base + ["--text-column", "nada"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "folio, respuesta, codigo, edad" in err
+    assert cli.main(base) == 2
+    assert "--text-column" in capsys.readouterr().err
+    dup = tmp_path / "dup.csv"
+    dup.write_text("folio,respuesta\na,x\na,y\n")
+    assert cli.main(["predict", "--input", str(dup), "--text-column", "respuesta",
+                     "--id-column", "folio", "--rubric", str(RUBRIC_FILE),
+                     "--out", str(tmp_path / "o.jsonl")]) == 2
+    assert "row 2" in capsys.readouterr().err
+    assert cli.main(["predict", "--dataset", "delitos", "--text-column", "x",
+                     "--rubric", str(RUBRIC_FILE), "--out", str(tmp_path / "o.jsonl")]) == 2
+    assert capsys.readouterr().err.startswith("error: ")
+    assert cli.main(["predict", "--input", str(write_input(tmp_path / "in.jsonl")),
+                     "--text-column", "x", "--rubric", str(RUBRIC_FILE),
+                     "--out", str(tmp_path / "o.jsonl")]) == 2
+    assert "CSV and Excel files only" in capsys.readouterr().err
+
+
+def test_columns(workdir, tmp_path, capsys):
+    path = write_survey(tmp_path / "d.csv")
+    assert cli.main(["columns", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "rows: 4"
+    assert "respuesta  non-empty 3" in out and "suggested text column: respuesta" in out
+    assert "SECRETO" not in out and "robo" not in out
+    assert cli.main(["columns", str(path), "--json"]) == 0
+    raw = capsys.readouterr().out
+    d = json.loads(raw)
+    assert d["rows"] == 4 and d["suggested_text_column"] == "respuesta"
+    assert [c["name"] for c in d["columns"]] == ["folio", "respuesta", "codigo", "edad"]
+    assert "SECRETO" not in raw
+
+
+def test_columns_errors(workdir, tmp_path, capsys):
+    assert cli.main(["columns", str(tmp_path / "nope.csv")]) == 2
+    assert capsys.readouterr().err.startswith("error: ")
+    assert cli.main(["columns", str(tmp_path / "x.xlsx")]) == 2
+    assert "save the sheet as CSV" in capsys.readouterr().err
+
+
+def write_survey_results(path, ids, model_id="claude-haiku-5-5", labels=None):
+    labels = labels or {}
+    rows = [{"id": i, "formulation": f, "label": labels.get((i, f), "delito"),
+             "engine": "claude", "model": "haiku", "model_id": model_id,
+             "rubric": "delitos", "time": "t"} for i in ids for f in (1, 2, 3)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def export_argv(tmp_path, *extra, results=None):
+    return ["export", str(results or tmp_path / "r.jsonl"),
+            "--input", str(tmp_path / "d.csv"), "--rubric", str(RUBRIC_FILE),
+            "--out", str(tmp_path / "o.csv"), *extra]
+
+
+def test_export_end_to_end(workdir, tmp_path, capsys):
+    write_survey(tmp_path / "d.csv")
+    write_survey_results(tmp_path / "r.jsonl", ["007", "010"],
+                         labels={("010", 3): "no_delito"})
+    assert cli.main(export_argv(tmp_path, "--id-column", "folio")) == 0
+    assert capsys.readouterr().out.strip() == (
+        f"wrote 4 rows (2 labelled, 1 where the formulations disagree) to {tmp_path / 'o.csv'}")
+    raw = (tmp_path / "o.csv").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    with open(tmp_path / "o.csv", encoding="utf-8-sig", newline="") as fh:
+        rows = list(_csv.DictReader(fh))
+    assert list(rows[0]) == ["folio", "respuesta", "codigo", "edad", "tj_id", "tj_label",
+                             "tj_agree", "tj_votes", "tj_label_1", "tj_label_2", "tj_label_3"]
+    assert [r["folio"] for r in rows] == ["007", "008", "009", "010"]
+    assert rows[2]["respuesta"] == "SECRETO dos\nlinea"
+    assert rows[0]["tj_id"] == "007" and rows[0]["tj_label"] == "delito"
+    assert rows[0]["tj_agree"] == "1" and rows[0]["tj_votes"] == "delito:3"
+    assert rows[1]["tj_id"] == "008" and rows[1]["tj_label"] == ""
+    assert rows[3]["tj_agree"] == "0" and rows[3]["tj_votes"] == "delito:2|no_delito:1"
+    assert rows[3]["tj_label_3"] == "no_delito"
+
+
+def test_export_row_number_ids_and_no_bom(workdir, tmp_path):
+    write_survey(tmp_path / "d.csv")
+    write_survey_results(tmp_path / "r.jsonl", [1, 3, 4])
+    assert cli.main(export_argv(tmp_path, "--no-bom")) == 0
+    assert not (tmp_path / "o.csv").read_bytes().startswith(b"\xef\xbb\xbf")
+    with open(tmp_path / "o.csv", encoding="utf-8", newline="") as fh:
+        rows = list(_csv.DictReader(fh))
+    assert [r["tj_label"] for r in rows] == ["delito", "", "delito", "delito"]
+
+
+def test_export_refusals(workdir, tmp_path, capsys):
+    write_survey(tmp_path / "d.csv")
+    write_survey_results(tmp_path / "r.jsonl", [1])
+    # the input itself
+    argv = export_argv(tmp_path)
+    argv[argv.index("--out") + 1] = str(tmp_path / "d.csv")
+    assert cli.main(argv) == 2
+    assert "same file" in capsys.readouterr().err
+    assert (tmp_path / "d.csv").read_text().startswith("folio,")
+    # an existing output
+    (tmp_path / "o.csv").write_text("keep")
+    assert cli.main(export_argv(tmp_path)) == 2
+    assert "--force" in capsys.readouterr().err
+    assert (tmp_path / "o.csv").read_text() == "keep"
+    assert cli.main(export_argv(tmp_path, "--force")) == 0
+    # the input is not a table
+    argv = export_argv(tmp_path, "--force")
+    argv[argv.index("--input") + 1] = str(write_input(tmp_path / "in.jsonl"))
+    assert cli.main(argv) == 2
+    assert "needs the CSV/Excel file" in capsys.readouterr().err
+
+
+def test_export_several_models(workdir, tmp_path, capsys):
+    write_survey(tmp_path / "d.csv")
+    a = write_survey_results(tmp_path / "a.jsonl", [1], model_id="m-one")
+    b = write_survey_results(tmp_path / "b.jsonl", [1], model_id="m-two",
+                             labels={(1, 1): "no_delito", (1, 2): "no_delito"})
+    (tmp_path / "r.jsonl").write_text(a.read_text() + b.read_text())
+    assert cli.main(export_argv(tmp_path)) == 2
+    err = capsys.readouterr().err
+    assert "m-one" in err and "m-two" in err and "--model-id" in err
+    assert cli.main(export_argv(tmp_path, "--model-id", "m-two")) == 0
+    with open(tmp_path / "o.csv", encoding="utf-8-sig", newline="") as fh:
+        assert list(_csv.DictReader(fh))[0]["tj_label"] == "no_delito"
+
+
+def test_export_three_label_rubric(workdir, tmp_path):
+    write_survey(tmp_path / "d.csv")
+    rubric = json.loads(RUBRIC_FILE.read_text(encoding="utf-8"))
+    rubric["labels"] = ["delito", "no_delito", "otro"]
+    (tmp_path / "rubric3.json").write_text(json.dumps(rubric), encoding="utf-8")
+    write_survey_results(tmp_path / "r.jsonl", [1], labels={
+        (1, 1): "otro", (1, 2): "no_delito", (1, 3): "no_delito"})
+    argv = export_argv(tmp_path)
+    argv[argv.index("--rubric") + 1] = str(tmp_path / "rubric3.json")
+    assert cli.main(argv) == 0
+    with open(tmp_path / "o.csv", encoding="utf-8-sig", newline="") as fh:
+        row = list(_csv.DictReader(fh))[0]
+    assert row["tj_label"] == "no_delito" and row["tj_votes"] == "no_delito:2|otro:1"
+    assert row["tj_agree"] == "0"
+
+
+def test_report_gold_from_csv(workdir, tmp_path, capsys):
+    write_survey(tmp_path / "d.csv")
+    # row-number ids 1, 3, 4 (the codes of rows 1, 3, 4 are delito, no_delito, delito)
+    write_survey_results(tmp_path / "r.jsonl", [1, 3, 4],
+                         labels={(3, 1): "no_delito", (3, 2): "no_delito",
+                                 (3, 3): "no_delito"})
+    base = ["report", str(tmp_path / "r.jsonl"), "--rubric", str(RUBRIC_FILE),
+            "--gold", str(tmp_path / "d.csv")]
+    assert cli.main(base + ["--gold-column", "codigo"]) == 0
+    out = capsys.readouterr().out
+    assert "macro-recall 1.0000" in out and "(n=3)" in out
+    assert cli.main(base) == 2
+    assert "--gold-column" in capsys.readouterr().err
+    assert cli.main(base + ["--gold-column", "nada"]) == 2
+    assert "folio, respuesta, codigo, edad" in capsys.readouterr().err

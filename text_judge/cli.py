@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import config, data, report, runner, usage
+from . import config, data, export, report, runner, table, usage
 from .config import ConfigError
 from .data import DataError
 from .engines import ENGINES, EngineError, get_engine
@@ -243,6 +243,19 @@ def _add_usage(subparsers) -> None:
     p.set_defaults(func=_usage)
 
 
+def _add_table_args(p) -> None:
+    p.add_argument("--text-column", metavar="NAME",
+                   help="the column with the texts (CSV/Excel input)")
+    p.add_argument("--id-column", metavar="NAME",
+                   help="the column with the ids (default: 1-based row numbers)")
+    p.add_argument("--gold-column", metavar="NAME",
+                   help="the column with the human labels")
+
+
+def _table_options(args) -> bool:
+    return bool(args.text_column or args.id_column or args.gold_column)
+
+
 def _predict(args) -> int:
     cfg = config.load()
     try:
@@ -254,9 +267,13 @@ def _predict(args) -> int:
         raise
     rubric = load_rubric(args.rubric)
     if args.dataset:
+        if _table_options(args):
+            raise DataError("--text-column/--id-column/--gold-column cannot be "
+                            "combined with --dataset")
         records = data.read_delitos_test(data.fetch_delitos())
     else:
-        records = data.read_jsonl_input(args.input)
+        records = table.read_records(args.input, args.text_column, args.id_column,
+                                     args.gold_column)
     if args.limit is not None:
         records = records[:args.limit]
     engine = get_engine(settings.engine)(settings.model, timeout=args.timeout or 120)
@@ -281,7 +298,8 @@ def _add_predict(subparsers) -> None:
     src.add_argument("--dataset", choices=["delitos"],
                      help="the Delitos test set (downloaded once into the cache)")
     src.add_argument("--input", metavar="FILE",
-                     help="a JSON-lines file with id and text (and optional gold)")
+                     help="a CSV/TSV file, or JSON lines with id and text")
+    _add_table_args(p)
     p.add_argument("--rubric", required=True, metavar="FILE")
     p.add_argument("--out", required=True, metavar="FILE", help="results file (JSON lines)")
     p.add_argument("--engine", help="override the configured engine")
@@ -299,6 +317,16 @@ def _add_predict(subparsers) -> None:
     p.set_defaults(func=_predict)
 
 
+def _gold_from_table(args) -> dict:
+    tab = table.read_table(args.gold)
+    if args.gold_column not in tab.columns:
+        raise DataError(f"no column {args.gold_column!r} in {tab.source}; "
+                        f"columns: {', '.join(tab.columns)}")
+    ids = table.row_ids(tab, args.id_column)
+    return {ident: row[args.gold_column].strip() for ident, row in zip(ids, tab.rows)
+            if row[args.gold_column].strip()}
+
+
 def _report(args) -> int:
     rubric = load_rubric(args.rubric)
     if args.reference_delitos and args.dataset != "delitos":
@@ -311,7 +339,16 @@ def _report(args) -> int:
     if args.dataset == "delitos":
         gold = {r["id"]: r["gold"] for r in data.read_delitos_test(data.fetch_delitos())}
     elif args.gold:
-        gold = {r["id"]: r["gold"] for r in data.read_jsonl_input(args.gold) if "gold" in r}
+        if table.is_table(args.gold):
+            if not args.gold_column:
+                raise DataError("--gold-column is required when --gold is a CSV/Excel file")
+            gold = _gold_from_table(args)
+        else:
+            if args.gold_column or args.id_column:
+                raise DataError("--gold-column/--id-column apply to CSV and Excel "
+                                "gold files only")
+            gold = {r["id"]: r["gold"] for r in data.read_jsonl_input(args.gold)
+                    if "gold" in r}
         if not gold:
             raise DataError(f"no gold labels in {args.gold}")
     try:
@@ -341,11 +378,98 @@ def _add_report(subparsers) -> None:
     gold.add_argument("--dataset", choices=["delitos"],
                       help="take the gold labels from the Delitos test set")
     gold.add_argument("--gold", metavar="FILE",
-                      help="a JSON-lines file with id and gold")
+                      help="a CSV/TSV file (with --gold-column), or JSON lines with "
+                           "id and gold")
+    p.add_argument("--gold-column", metavar="NAME",
+                   help="the column of the --gold table with the human labels")
+    p.add_argument("--id-column", metavar="NAME",
+                   help="the column of the --gold table with the ids "
+                        "(default: 1-based row numbers)")
     p.add_argument("--reference-delitos", action="store_true",
                    help="add the published Qwen3.5 reference (needs --dataset delitos)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_report)
+
+
+def _columns(args) -> int:
+    tab = table.read_table(args.file)
+    info = table.describe(tab)
+    suggested = table.suggest_text_column(tab)
+    if args.json:
+        print(json.dumps({"rows": len(tab.rows), "columns": info,
+                          "suggested_text_column": suggested},
+                         indent=2, ensure_ascii=False))
+        return 0
+    print(f"rows: {len(tab.rows)}")
+    for c in info:
+        print(f"{c['name']}  non-empty {c['non_empty']}  mean length "
+              f"{_fmt(c['mean_length'])}  max length {c['max_length']}  "
+              f"distinct {c['distinct']}")
+    print(f"suggested text column: {suggested or 'none'}")
+    return 0
+
+
+def _add_columns(subparsers) -> None:
+    p = subparsers.add_parser(
+        "columns", help="the columns of a CSV/Excel file and their statistics",
+        description="List the columns of a CSV/TSV file with how many cells are "
+                    "filled, their mean and maximum length and the number of "
+                    "distinct values, and suggest the column with the texts. It "
+                    "never prints cell contents.")
+    p.add_argument("file", metavar="FILE")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_columns)
+
+
+def _export(args) -> int:
+    rubric = load_rubric(args.rubric)
+    if not table.is_table(args.input):
+        raise DataError("export needs the CSV/Excel file the texts came from")
+    out = Path(args.out)
+    if out.resolve() == Path(args.input).resolve():
+        raise DataError("--out is the same file as --input; choose another name")
+    if out.exists() and not args.force:
+        raise DataError(f"{out} already exists; use --force to overwrite it")
+    tab = table.read_table(args.input)
+    if args.text_column and args.text_column not in tab.columns:
+        raise DataError(f"no column {args.text_column!r} in {tab.source}; "
+                        f"columns: {', '.join(tab.columns)}")
+    if args.gold_column and args.gold_column not in tab.columns:
+        raise DataError(f"no column {args.gold_column!r} in {tab.source}; "
+                        f"columns: {', '.join(tab.columns)}")
+    ids = table.row_ids(tab, args.id_column)
+    try:
+        by_model = report.load_results(args.results)
+    except OSError as exc:
+        raise DataError(f"cannot read {args.results}: {exc}") from exc
+    labels_by_id = export.pick_model(by_model, args.model_id)
+    columns, rows = export.export_table(tab, ids, labels_by_id, rubric)
+    export.write_csv(out, columns, rows, bom=not args.no_bom)
+    labelled = sum(1 for r in rows if r["tj_label"] != "")
+    disagree = sum(1 for r in rows if r["tj_agree"] == "0")
+    print(f"wrote {len(rows)} rows ({labelled} labelled, {disagree} where the "
+          f"formulations disagree) to {out}")
+    return 0
+
+
+def _add_export(subparsers) -> None:
+    p = subparsers.add_parser(
+        "export", help="the original CSV plus the judge's labels, as CSV",
+        description="Write the table the texts came from with the judge's columns "
+                    "added: tj_id, tj_label (majority vote), tj_agree, tj_votes and "
+                    "tj_label_1..k. The file starts with a UTF-8 BOM (Excel needs "
+                    "it for accents) unless --no-bom is given.")
+    p.add_argument("results", metavar="RESULTS", help="the results file written by predict")
+    p.add_argument("--input", required=True, metavar="FILE",
+                   help="the CSV/Excel file the texts came from")
+    _add_table_args(p)
+    p.add_argument("--rubric", required=True, metavar="FILE")
+    p.add_argument("--out", required=True, metavar="FILE", help="the CSV to write")
+    p.add_argument("--model-id", metavar="ID",
+                   help="which model's labels to export when the results hold several")
+    p.add_argument("--no-bom", action="store_true", help="write UTF-8 without a BOM")
+    p.add_argument("--force", action="store_true", help="overwrite an existing --out")
+    p.set_defaults(func=_export)
 
 
 COPILOT_COST_NOTE = ("note: exact only while nothing else uses this Copilot account; the "
@@ -442,6 +566,8 @@ def build_parser() -> argparse.ArgumentParser:
     _add_usage(subparsers)
     _add_predict(subparsers)
     _add_report(subparsers)
+    _add_columns(subparsers)
+    _add_export(subparsers)
     _add_copilot_cost(subparsers)
     return parser
 
