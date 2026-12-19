@@ -1,0 +1,48 @@
+project:
+  type: website
+  output-dir: _site
+
+lang: en
+
+website:
+  title: "text-judge"
+  site-url: https://ingeotec.github.io/text-judge/
+  repo-url: https://github.com/INGEOTEC/text-judge
+  favicon: logo/text-judge-symbol.svg
+  navbar:
+    logo: logo/text-judge-symbol.svg
+    logo-alt: "text-judge"
+    left:
+      - href: index.qmd
+        text: Home
+      - href: pages/install.qmd
+        text: Install
+      - href: pages/how-it-works.qmd
+        text: How it works
+      - href: pages/label.qmd
+        text: Label your data
+      - href: pages/engines.qmd
+        text: Engines
+      - text: Reference
+        menu:
+          - href: pages/configuration.qmd
+            text: Configuration & limits
+          - href: pages/command-line.qmd
+            text: Command line
+          - href: pages/privacy.qmd
+            text: Privacy
+          - href: pages/delitos.qmd
+            text: "Replication: Delitos"
+    right:
+      - icon: github
+        href: https://github.com/INGEOTEC/text-judge
+        aria-label: GitHub
+  page-footer:
+    center: >
+      text-judge · INGEOTEC · Code under the Apache 2.0 license
+
+format:
+  html:
+    theme: [cosmo, style.scss]
+    toc: true
+    link-external-newwindow: true

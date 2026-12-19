@@ -1,0 +1,45 @@
+---
+title: "Configuration & limits"
+---
+
+## Settings {#settings}
+
+Choosing which host and model do the labelling is the most important setting.
+Run `/text-judge:init` in Claude Code (in opencode, `/text-judge/init`): it asks
+for the engine, the model, the pause between calls and the call limits, and
+writes them with the CLI. From a shell:
+
+```bash
+python3 -m text_judge config show            # every setting and where it comes from
+python3 -m text_judge config engines         # engines and whether they are installed
+python3 -m text_judge config models claude   # model ids of an engine
+python3 -m text_judge config set models.claude sonnet
+python3 -m text_judge config set --project pause 5
+```
+
+Settings come from the built-in defaults, the **global** file
+(`~/.config/text-judge/config.json`), the **project** file (`.text-judge.json`,
+found from the current directory upwards) and command-line flags
+(`--engine`, `--model`, `--pause`); each one overrides the previous. An
+explicit `null` in the project file lifts a global limit.
+
+## Consumption and limits {#limits}
+
+Every call is recorded in a **user-wide ledger**
+(`~/.local/state/text-judge/usage.jsonl`), shared by every project and session
+of text-judge on the machine. It holds counts and token/cost figures, never a
+text, a prompt or a path.
+
+```bash
+python3 -m text_judge usage --engine claude
+python3 -m text_judge config set limits.claude.calls_per_5h 100
+python3 -m text_judge config set limits.claude.calls_per_day 400
+```
+
+When a configured limit is reached, `predict` stops **before** the call that
+would exceed it and exits with code 5. **The figures are approximate**: they
+count only text-judge's own calls on this machine, while interactive work,
+other tools and other machines spend from the same host account and are not
+counted, so the real consumption is higher. Limits count calls, not tokens.
+
+The exit codes are in [Command line](command-line.qmd#exit-codes).

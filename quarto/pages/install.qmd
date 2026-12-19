@@ -1,0 +1,109 @@
+---
+title: "Install"
+---
+
+## Requirements {#requirements}
+
+- `python3`. text-judge uses the standard library only, so there is nothing to
+  `pip install`.
+- The command-line tool of the host that will label, installed and logged in:
+  `claude`, `copilot` or `opencode`. For opencode you also need a configured
+  provider and model (see [Engines](engines.qmd#opencode)).
+
+## Claude Code {#claude-code}
+
+```
+/plugin marketplace add INGEOTEC/plugins
+/plugin install text-judge@ingeotec
+```
+
+The commands are `/text-judge:init`, `/text-judge:label`, `/text-judge:pilot`,
+`/text-judge:define`, `/text-judge:classify` and `/text-judge:status`.
+
+## GitHub Copilot CLI {#github-copilot-cli}
+
+```
+copilot plugin marketplace add INGEOTEC/plugins
+copilot plugin install text-judge@ingeotec
+```
+
+Or, from a clone:
+
+```
+git clone https://github.com/INGEOTEC/text-judge
+copilot --plugin-dir ./text-judge
+```
+
+The command names are the same as in Claude Code. In Copilot CLI the question
+tool is `ask_user`, and because Copilot does not expand `${CLAUDE_PLUGIN_ROOT}`
+in commands, the commands fall back to the plugin directory (the one that
+contains `text_judge/__main__.py`).
+
+## opencode {#opencode}
+
+[opencode](https://opencode.ai) has [plugins](https://opencode.ai/docs/plugins) of
+its own (JavaScript modules, which are not Claude Code's), and text-judge ships
+one: install it from the repository, in any terminal, with no clone:
+
+```bash
+opencode plugin add git+https://github.com/INGEOTEC/text-judge
+```
+
+opencode unpacks the repository and the plugin (`opencode/index.js`, plain
+JavaScript with no dependencies) registers the same commands, rendered from
+`commands/*.md`: `/text-judge/init`, `/text-judge/label`, `/text-judge/pilot`,
+`/text-judge/define`, `/text-judge/classify` and `/text-judge/status`. In opencode
+they are spelled **with a `/`**, not a `:`. Open a new session after installing.
+`python3` must be on the `PATH` of the opencode server (opencode runs plugins in
+its background service, whose environment is not that of the terminal you typed
+in). Nothing is published to npm.
+
+**As plain files, without the plugin system.** From a clone:
+
+```bash
+git clone https://github.com/INGEOTEC/text-judge
+cd text-judge
+python3 scripts/install_opencode.py
+```
+
+This writes the same commands to `~/.config/opencode/commands/text-judge/`
+(`$XDG_CONFIG_HOME/opencode/...` when that is set). To remove them:
+
+```bash
+python3 scripts/install_opencode.py --uninstall
+```
+
+**Do not combine the two routes**: while the commands directory exists the plugin
+registers none of its own (it says so on opencode's standard error), so switching
+means `python3 scripts/install_opencode.py --uninstall` first.
+
+To update the plugin, `opencode plugin check` shows which package plugins have an
+update and `opencode plugin update` applies the outdated ones; then open a new
+opencode session, since the commands are read at start-up. To remove it, use the
+same specifier it was added with, and a new session afterwards:
+
+```bash
+opencode plugin check
+opencode plugin update
+opencode plugin remove git+https://github.com/INGEOTEC/text-judge
+```
+
+With the plain files, pull the checkout and run the installer again.
+
+## The CLI alone {#the-cli-alone}
+
+Every command of the plugin runs the same command-line tool, which you can use
+without any host. From a clone of the repository:
+
+```
+python3 -m text_judge --help
+```
+
+From anywhere else, point `PYTHONPATH` at the clone:
+
+```
+PYTHONPATH=/path/to/text-judge python3 -m text_judge --help
+```
+
+Next: [Configuration & limits](configuration.qmd) and
+[Label your data](label.qmd).

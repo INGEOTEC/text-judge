@@ -1,0 +1,126 @@
+---
+title: "text-judge"
+subtitle: "Classifies text with the small model of your coding agent"
+toc: false
+---
+
+::: {.home-lead}
+A plugin for [Claude Code](https://claude.com/product/claude-code),
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
+and [opencode](https://opencode.ai) that classifies text with the small model
+of the host it is installed in. *In development: Stage 1 predicts with a rubric
+and no training set; the other modes are planned.*
+
+The classifier is a language model acting as a judge. The classes are described
+in a rubric, the rubric is written as a prompt in several formulations, each
+text is labelled by a majority vote among them, and the proportion of texts on
+which the formulations agree is reported as the measure of reliability.
+:::
+
+## What it does
+
+- A **rubric** is written as a prompt in **three formulations**. They ask
+  exactly the same thing and only the order of the items changes.
+- Each text is judged **once per formulation**, one text per call. The label is
+  read from a fixed output line, and whatever cannot be read is `unk`: it is
+  counted, never dropped.
+- A **majority vote** over the three labels gives the prediction.
+- **Consistency** is the proportion of texts whose three labels agree. It
+  measures stability, not accuracy.
+- **Your own data** (Stage 2): a CSV or Excel table and a codebook in prose
+  become a labelled table, with one guided command, `/text-judge:label`.
+
+See [How it works](pages/how-it-works.qmd).
+
+## Where it runs
+
+text-judge works in three hosts. The model that labels is the small model of
+the host you choose.
+
+| Host | Installed with | Commands |
+|---|---|---|
+| [Claude Code](https://claude.com/product/claude-code) | [`/plugin install text-judge@ingeotec`](pages/install.qmd#claude-code) | `/text-judge:label` |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) | [`copilot plugin install text-judge@ingeotec`](pages/install.qmd#github-copilot-cli) | `/text-judge:label` |
+| [opencode](https://opencode.ai) | [`opencode plugin add git+https://github.com/INGEOTEC/text-judge`](pages/install.qmd#opencode) | `/text-judge/label` |
+
+The pages write the commands as `/text-judge:<name>`; in opencode they are
+spelled `/text-judge/<name>`, with a `/`.
+
+## Design principles
+
+::: {.pillars}
+::: {.pillar}
+### One text per call
+
+Changing only the order of the items in a prompt changes what a model
+understands. Putting several texts in one call would change the context of each
+of them, so every call carries exactly one text and one formulation, and the
+calls are sequential, never parallel.
+:::
+::: {.pillar}
+### Consistency is not accuracy
+
+Consistency needs no gold labels: it is the stability of the labels across the
+three formulations. A judge can be consistently wrong.
+:::
+::: {.pillar}
+### Gentle with the host, and resumable
+
+`predict` pauses between calls, backs off when the host refuses and stops
+instead of waiting for hours. Configured limits are respected. Re-run the same
+command and only the missing pairs are done.
+:::
+::: {.pillar}
+### Labels only
+
+The results file stores labels, never your texts and never the model's replies.
+Every text is sent to the model provider behind the engine you chose, and
+nowhere else. See [Privacy](pages/privacy.qmd).
+:::
+:::
+
+## Three modes
+
+1. **Without a training set.** The rubric comes from the description of the
+   classes. Stage 1 and Stage 2 implement this mode.
+2. **With a training set.** The prompt is optimised against the training set: a
+   capable model reads the errors of the small one and rewrites the rubric.
+   Planned.
+3. **With StackBoW.** A [StackBoW](https://github.com/INGEOTEC/EvoMSA)
+   classifier trained on the training set labels every text first, and the
+   language model refines its output. Planned.
+
+## Getting started
+
+1. **Install** the plugin for your host (see [Install](pages/install.qmd)).
+2. **Choose the engine and the model** from your agent:
+
+   ```
+   /text-judge:init
+   ```
+
+   (`/text-judge/init` in opencode.) It asks for the engine, the model, the
+   pause between calls and the call limits. See
+   [Engines](pages/engines.qmd) and
+   [Configuration & limits](pages/configuration.qmd).
+3. **Label your data**:
+
+   ```
+   /text-judge:label FILE
+   ```
+
+   See [Label your data](pages/label.qmd).
+
+## Where to go next
+
+- [Install](pages/install.qmd): requirements, and the install in Claude Code,
+  GitHub Copilot CLI, opencode and as a bare CLI.
+- [How it works](pages/how-it-works.qmd): rubric, formulations, majority vote,
+  consistency and why one text per call.
+- [Label your data](pages/label.qmd): from your table and your codebook to a
+  labelled table, step by step.
+- [Engines](pages/engines.qmd): Claude Code, GitHub Copilot CLI and opencode as
+  the judge.
+- The reference: [Configuration & limits](pages/configuration.qmd),
+  [Command line](pages/command-line.qmd), [Privacy](pages/privacy.qmd) and
+  [Replication: Delitos](pages/delitos.qmd).

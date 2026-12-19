@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="quarto/logo/text-judge-logo-negative.svg">
+    <img src="quarto/logo/text-judge-logo.svg" alt="text-judge" width="360">
+  </picture>
+</p>
+
 # text-judge
 
 A plugin for [Claude Code](https://claude.com/product/claude-code),
@@ -11,6 +18,8 @@ in a rubric, the rubric is written as a prompt in several formulations, each
 text is labelled by a majority vote among them, and the proportion of texts on
 which the formulations agree is reported as the measure of reliability.
 
+Website: https://ingeotec.github.io/text-judge/ — the same documentation organised in pages: install, how it works, labelling your own data, the engines, configuration, the command line and privacy.
+
 Three modes are planned:
 
 1. **Without a training set.** The rubric comes from the description of the
@@ -20,6 +29,54 @@ Three modes are planned:
 3. **With StackBoW.** A [StackBoW](https://github.com/INGEOTEC/EvoMSA)
    classifier trained on the training set labels every text first, and the
    language model refines its output.
+
+## Install
+
+### Claude Code
+
+```
+/plugin marketplace add INGEOTEC/plugins
+/plugin install text-judge@ingeotec
+```
+
+### Copilot CLI
+
+```
+copilot plugin marketplace add INGEOTEC/plugins
+copilot plugin install text-judge@ingeotec
+```
+
+Or, from a clone:
+
+```
+git clone https://github.com/INGEOTEC/text-judge
+copilot --plugin-dir ./text-judge
+```
+
+### opencode
+
+```
+opencode plugin add git+https://github.com/INGEOTEC/text-judge
+```
+
+opencode unpacks the repository and the plugin (`opencode/index.js`, plain
+JavaScript with no dependencies) registers the same commands, rendered from
+`commands/*.md` and spelled with a `/`: `/text-judge/init`, `/text-judge/label`
+and so on. Open a new session after installing. `python3` must be on the `PATH`
+of the opencode server. Nothing is published to npm.
+
+As plain files, without the plugin system, from a clone:
+
+```
+git clone https://github.com/INGEOTEC/text-judge
+cd text-judge
+python3 scripts/install_opencode.py
+```
+
+This writes the same commands to `~/.config/opencode/commands/text-judge/`;
+`python3 scripts/install_opencode.py --uninstall` removes them. Do not combine
+the two routes: while that directory exists the plugin registers none of its own,
+so uninstall the files first.
 
 ## Stage 1: predict
 
@@ -213,9 +270,10 @@ its own server (about 10 s per call with a local model, and the first one can ta
 a minute), hence `--timeout 300`. opencode exits 0 on provider
 errors, so text-judge reads the events, not the exit code.
 
-opencode does not read Claude Code plugins. To get the commands as
-`/text-judge/init` and `/text-judge/classify`, render them into opencode's
-commands directory (it writes `~/.config/opencode/commands/text-judge/`):
+To get the commands as `/text-judge/init` and `/text-judge/classify`, install the
+opencode plugin with `opencode plugin add git+https://github.com/INGEOTEC/text-judge`,
+or, from a clone, render them as plain files into opencode's commands directory
+(it writes `~/.config/opencode/commands/text-judge/`); do not use both:
 
 ```bash
 python3 scripts/install_opencode.py             # install
@@ -294,6 +352,11 @@ The labelled, review, sample and pilot files contain your texts: keep them like
 the original data. text-judge does not anonymise. What is sent where and what is
 stored is in [docs/privacy.md](docs/privacy.md), including a paragraph for an
 ethics committee; `privacy` prints it with your own paths.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run the tests, try a checkout
+and make a release, and [CHANGELOG.md](CHANGELOG.md) for the history.
 
 ## License
 

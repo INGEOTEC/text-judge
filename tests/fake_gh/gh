@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""A fake `gh` for tests/test_release.py: records `gh release create` and nothing else.
+
+FAKE_GH_RELEASE_LOG names the file one JSON line per release is appended to
+(the arguments and the notes file's content); FAKE_GH_RELEASE_FAIL=1 makes the
+command fail. Any other `gh` call fails, so a test cannot reach GitHub by mistake.
+"""
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+if args[:2] != ["release", "create"]:
+    sys.exit("fake gh: unexpected call: gh %s" % " ".join(args))
+if os.environ.get("FAKE_GH_RELEASE_FAIL"):
+    sys.exit("fake gh: release creation failed")
+rest = args[2:]
+notes = ""
+if "--notes-file" in rest:
+    with open(rest[rest.index("--notes-file") + 1], encoding="utf-8") as f:
+        notes = f.read()
+with open(os.environ["FAKE_GH_RELEASE_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps({"args": rest, "notes": notes}) + "\n")
