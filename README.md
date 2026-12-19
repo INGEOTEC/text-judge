@@ -338,6 +338,11 @@ the original data. text-judge does not anonymise. What is sent where and what is
 stored is in [docs/privacy.md](docs/privacy.md), including a paragraph for an
 ethics committee; `privacy` prints it with your own paths.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run the tests, try a checkout
+and make a release, and [CHANGELOG.md](CHANGELOG.md) for the history.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
