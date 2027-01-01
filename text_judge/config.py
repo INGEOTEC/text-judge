@@ -260,6 +260,9 @@ def resolve_run(cfg: Config, engine: str | None = None,
                           f"{', '.join(sorted(ENGINES))}")
     model = (model or cfg.values["models"].get(engine)
              or get_engine(engine).default_model)
+    if engine == "codex" and not (model and model.strip()):
+        raise ConfigError("no model for engine 'codex': pass --model ID or set "
+                          "models.codex (see `config models codex` for suggestions)")
     if model is None:
         raise ConfigError(
             f"no model for engine '{engine}': run /text-judge:init or pass --model")

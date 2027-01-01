@@ -143,16 +143,19 @@ def test_config_engines(workdir, fake_cli, capsys):
     fake_cli("claude", "")
     fake_cli("copilot", "")
     fake_cli("opencode", "")
+    fake_cli("codex", "")
     assert cli.main(["config", "engines"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "claude  installed=yes  default_model=haiku",
         "copilot  installed=yes  default_model=claude-haiku-5.5",
-        "opencode  installed=yes  default_model=-"]
+        "opencode  installed=yes  default_model=-",
+        "codex  installed=yes  default_model=-"]
     assert cli.main(["config", "engines", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [
         {"name": "claude", "installed": True, "default_model": "haiku"},
         {"name": "copilot", "installed": True, "default_model": "claude-haiku-5.5"},
-        {"name": "opencode", "installed": True, "default_model": None}]
+        {"name": "opencode", "installed": True, "default_model": None},
+        {"name": "codex", "installed": True, "default_model": None}]
 
 
 def test_config_engines_not_installed(workdir, tmp_path, monkeypatch, capsys):
@@ -1593,3 +1596,23 @@ def test_job_run_is_hidden_from_help(capsys):
     out = capsys.readouterr().out
     assert not [x for x in out.splitlines() if x.strip().startswith("_job-run")]
     assert "start" in out and "status" in out
+
+
+def test_codex_prediction_and_usage(workdir, fake_codex, tmp_path, capsys):
+    assert cli.main(["config", "models", "codex", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == ["best", "other"]
+    out = tmp_path / "result.jsonl"
+    args = ["predict", "--engine", "codex", "--pause", "0",
+            "--input", str(write_input(tmp_path / "in.jsonl", 1)),
+            "--rubric", str(RUBRIC_FILE), "--out", str(out)]
+    assert cli.main(args) == 2
+    assert "models.codex" in capsys.readouterr().err
+    assert cli.main(args + ["--model", "manual"]) == 0
+    assert "PRIVATE" not in str(capsys.readouterr())
+    assert "PRIVATE" not in out.read_text()
+    assert cli.main(["usage", "--engine", "codex", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    row, = report["summary"]["all"]
+    assert row["model"] == "manual" and row["ok"] == 3 and row["input_tokens"] == 36
+    ledger = Path(report["ledger"]).read_text()
+    assert "PRIVATE" not in ledger and "texto 0" not in ledger

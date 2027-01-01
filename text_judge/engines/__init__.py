@@ -2,11 +2,12 @@
 from text_judge.engines.base import (Engine, EngineError, EngineMissing,
                                      RateLimited, Reply)
 from text_judge.engines.claude import ClaudeEngine
+from text_judge.engines.codex import CodexEngine
 from text_judge.engines.copilot import CopilotEngine
 from text_judge.engines.opencode import OpencodeEngine
 
 ENGINES: dict[str, type[Engine]] = {"claude": ClaudeEngine, "copilot": CopilotEngine,
-                                    "opencode": OpencodeEngine}
+                                    "opencode": OpencodeEngine, "codex": CodexEngine}
 
 
 def get_engine(name: str) -> type[Engine]:

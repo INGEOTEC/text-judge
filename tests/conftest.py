@@ -102,3 +102,52 @@ def corpus():
         {"id": 2, "text": "MARKER-TWO asalto", "gold": "delito"},
         {"id": 3, "text": "MARKER-THREE opinion", "gold": "no_delito"},
     ]
+
+
+@pytest.fixture
+def fake_codex(fake_cli):
+    return fake_cli("codex", r'''
+import json, os, signal, sys, time
+from pathlib import Path
+
+def emit(**event):
+    print(json.dumps(event), flush=True)
+
+if sys.argv[1] == "app-server":
+    init = json.loads(input())
+    assert init["method"] == "initialize"
+    emit(method="notification")
+    emit(id=99, error={})
+    emit(id=init["id"], result={})
+    assert json.loads(input())["method"] == "initialized"
+    req = json.loads(input())
+    assert req["method"] == "model/list"
+    emit(method="changed")
+    emit(id=req["id"], result={"data": [
+        {"id":"hidden", "hidden":True, "isDefault":True},
+        {"id":"other"}, {"id":"other"}, {"id":"best", "isDefault":True}]})
+    sys.exit()
+
+assert sys.argv[1] == "exec"
+prompt = sys.stdin.buffer.read().decode()
+gate = os.getenv("TEST_CODEX_GATE")
+if gate:
+    def terminate(*args):
+        Path(gate + ".terminated").touch()
+        sys.exit(143)
+    signal.signal(signal.SIGTERM, terminate)
+with open(LOG, "a") as log:
+    log.write(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), ls=os.listdir(),
+                              prompt=prompt, pid=os.getpid(), group=os.getpgrp())) + "\n")
+if gate and len(Path(LOG).read_text().splitlines()) == 2:
+    deadline = time.monotonic() + 15
+    while not Path(gate).exists() and time.monotonic() < deadline:
+        time.sleep(.02)
+print("429 PRIVATE-STDERR", file=sys.stderr)
+emit(type="turn.started")
+emit(type="item.completed", item=dict(type="agent_message", phase="commentary", text="wrong"))
+emit(type="item.completed", item=dict(type="command_execution", aggregated_output="wrong"))
+emit(type="item.completed", item=dict(type="agent_message", phase="final_answer",
+                                      text="Veredicto: delito\nPRIVATE-REPLY"))
+emit(type="turn.completed", usage=dict(input_tokens=12, output_tokens=4))
+''')
