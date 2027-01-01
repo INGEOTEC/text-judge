@@ -47,9 +47,9 @@ An answer without a readable verdict is `unk`, and `report` counts it in the
 Changing only the order of the items in a prompt changes what a model
 understands. Putting several texts in one call would change the context of each
 of them, so every call carries exactly one text and one formulation, and the
-calls are sequential, never parallel. The judge sees nothing but the prompt:
-with Claude Code, no project `CLAUDE.md`, no tools, no hooks and no MCP
-servers.
+calls are sequential, never parallel. Claude Code runs without project instructions,
+tools, hooks or MCP servers. [Codex CLI](engines.qmd#codex) reads each
+prompt from standard input in a fresh ephemeral turn.
 
 ## Being gentle with the host {#gentle}
 

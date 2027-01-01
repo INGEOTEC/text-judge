@@ -231,7 +231,7 @@ def test_nothing_says_that_opencode_needs_a_clone_or_has_no_plugin():
 
 def test_install_page_has_a_section_for_each_way_to_install():
     anchors = anchors_of(PAGES / "install.qmd")
-    for anchor in ("requirements", "claude-code", "github-copilot-cli", "opencode", "the-cli-alone"):
+    for anchor in ("requirements", "claude-code", "github-copilot-cli", "opencode", "codex", "the-cli-alone"):
         assert anchor in anchors
 
 
@@ -294,7 +294,7 @@ def test_home_page_and_command_line_page_give_the_opencode_spelling():
 def test_home_page_has_the_where_it_runs_table_and_the_pillars():
     home = page("index.qmd")
     assert "## Where it runs" in home
-    assert "| Host |" in home
+    assert "| Classification engine |" in home
     assert "{.pillars}" in home and home.count("{.pillar}") >= 3
     assert "/text-judge:init" in home
 
@@ -415,3 +415,85 @@ def test_manifest_homepages_are_untouched():
         path = ROOT / name
         if path.is_file():
             assert "ingeotec.github.io" not in path.read_text(), name
+
+
+def test_classification_engines_are_documented_separately_from_plugin_hosts():
+    from text_judge.engines import ENGINES
+
+    for engine in ENGINES:
+        for text in (README, page("index.qmd"), page("pages/install.qmd"),
+                     page("pages/privacy.qmd"), (ROOT / "CONTRIBUTING.md").read_text()):
+            assert f"`{engine}`" in text
+        assert f"--engine {engine}" in page("pages/engines.qmd")
+
+
+def test_codex_setup_and_limits():
+    for name in NAVBAR_PAGES:
+        assert "Codex" in page(name), name
+    settings = page("pages/configuration.qmd")
+    for key in ("models.codex", "limits.codex.calls_per_5h", "limits.codex.calls_per_day"):
+        assert key in settings
+    assert "--engine codex" in page("pages/command-line.qmd")
+
+
+def test_delitos_codex_examples_parse_without_running():
+    import shlex
+    from text_judge.cli import build_parser
+
+    running = sections(page("pages/delitos.qmd"))["## Running it {#running-it}"]
+    example = running.split("{#codex-run}", 1)[1].replace("\\\n", " ")
+    parser = build_parser()
+    commands = [parser.parse_args(shlex.split(line)) for line in
+                re.findall(r"^python3 -m text_judge (.+)$", example, re.M)]
+    assert "config models codex" in example
+    pilot, full = [args for args in commands if args.command == "predict"]
+    assert pilot.limit == 2 and full.limit is None and pilot.out != full.out
+    for args in (pilot, full):
+        assert args.engine == "codex" and args.model == "$MODEL"
+        assert args.dataset == "delitos" and args.rubric == "examples/delitos/rubric.json"
+    report, = [args for args in commands if args.command == "report"]
+    assert report.results == full.out and report.reference_delitos
+    assert report.dataset == full.dataset and report.rubric == full.rubric
+
+
+def test_codex_install_is_a_peer_with_complete_setup():
+    import shlex
+    from text_judge.cli import build_parser
+
+    install = page("pages/install.qmd")
+    heading = "## Codex CLI {#codex}"
+    headings = re.findall(r"^## .+$", install, re.M)
+    assert headings.count(heading) == 1
+    i = headings.index(heading)
+    assert headings[i-1:i+2] == ["## opencode {#opencode}", heading,
+                                 "## The CLI alone {#the-cli-alone}"]
+    setup = sections(install)[heading]
+    assert "delitos.qmd#codex-run" in setup
+    readme = sections(README)["## Install"]
+    assert "### Codex CLI" in readme
+    for body in (setup, sections(readme, "### ")["### Codex CLI"]):
+        for step in ("npm install -g @openai/codex", "command -v codex", "codex --version",
+                     "codex login status", "https://learn.chatgpt.com/docs/codex/cli",
+                     "https://learn.chatgpt.com/docs/developer-commands?surface=cli",
+                     "git clone https://github.com/INGEOTEC/text-judge", "cd text-judge"):
+            assert step in body
+        commands = re.findall(r"^python3 -m text_judge (.+)$", body, re.M)
+        assert commands == ["config engines", "config models codex",
+                            "config set --project engine codex",
+                            'config set --project models.codex "$MODEL"']
+        for command in commands:
+            build_parser().parse_args(shlex.split(command))
+
+
+def test_codex_install_navigation():
+    where = sections(page("index.qmd"))["## Where it runs"]
+    row, = [line for line in where.splitlines() if line.startswith("|") and "Codex CLI" in line]
+    assert "(pages/install.qmd#codex)" in row
+    assert "python3 -m text_judge config models codex" in row
+    engines = page("pages/engines.qmd")
+    heading = "## Codex CLI {#codex}"
+    assert engines.splitlines().count(heading) == 1
+    assert "(install.qmd#codex)" in sections(engines)[heading]
+    assert f"({SITE_URL}pages/install.html#codex)" in README
+    for name in ("configuration", "command-line", "label", "delitos"):
+        assert "(install.qmd#codex)" in page(f"pages/{name}.qmd")

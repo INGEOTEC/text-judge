@@ -410,3 +410,82 @@ def test_stop_job_leaves_a_finished_job_alone(work, monkeypatch):
     jobs.write_state(job_dir, status="complete", pid=555)
     monkeypatch.setattr(jobs.os, "killpg", lambda *a: pytest.fail("not active"))
     assert jobs.stop_job(job_dir)["status"] == "complete"
+
+
+def test_spawn_failure_is_recorded_once(work, monkeypatch):
+    from unittest.mock import Mock
+    launch = Mock(side_effect=OSError("offline"))
+    monkeypatch.setattr("subprocess.Popen", launch)
+    job = make_job(work, extra=["--engine", "codex", "--model", "manual"])
+    with pytest.raises(DataError, match="offline"):
+        jobs.spawn(job)
+    launch.assert_called_once()
+    assert read(job, "state.json")["status"] == "failed"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX process groups")
+@pytest.mark.parametrize("stop", [False, True])
+def test_codex_detached_job(work, fake_codex, monkeypatch, stop):
+    import subprocess
+    import sys
+    import time
+
+    gate = work / "release"
+    monkeypatch.setenv("TEST_CODEX_GATE", str(gate))
+    monkeypatch.setenv("PATH", str(fake_codex.parent / "bin"))  # no setsid
+    monkeypatch.setenv("PYTHONPATH", str(RUBRIC_FILE.parents[2]))
+    (work / "in.jsonl").write_text('{"id":0,"text":"PRIVATE-TEXT"}\n')
+    args = predict_argv("out.jsonl", "--engine", "codex", "--model", "manual",
+                        "--pause", "0")
+    launcher = """import signal, sys
+from text_judge.cli import main
+if main(["start", *sys.argv[1:]]) == 0:
+    signal.pause()
+"""
+    caller = subprocess.Popen([sys.executable, "-c", launcher, *args],
+                              start_new_session=True)
+
+    def wait_for(check):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if check():
+                return
+            time.sleep(.03)
+        pytest.fail(f"job timed out: {jobs.list_jobs()}")
+
+    try:
+        wait_for(lambda: fake_codex.exists() and fake_codex.read_text().count("\n") == 2)
+        job, = jobs.jobs_dir().iterdir()
+        status = jobs.job_status(job)
+        pid = status["pid"]
+        assert os.getsid(pid) == pid != caller.pid
+        child = json.loads(fake_codex.read_text().splitlines()[1])
+        assert os.getpgid(child["pid"]) == pid
+        assert os.getpgid(caller.pid) == caller.pid
+        os.killpg(caller.pid, signal.SIGTERM)
+        assert caller.wait(timeout=3) == -signal.SIGTERM
+        assert jobs.job_status(job)["pairs_done"] == 1
+        if stop:
+            jobs.stop_job(job)
+            wait_for(lambda: (work / "release.terminated").exists())
+            wait_for(lambda: not jobs._alive(child["pid"]))
+            wait_for(lambda: jobs.job_status(job)["status"] == "stopped")
+        else:
+            gate.touch()
+            wait_for(lambda: jobs.job_status(job)["status"] == "complete")
+            status = jobs.job_status(job)
+            assert status["attempts"] == 1
+            assert status["pairs_done"] == status["pairs_total"] == 3
+            assert len(fake_codex.read_text().splitlines()) == 3
+        assert "PRIVATE" not in (job / "log.txt").read_text()
+    finally:
+        if caller.poll() is None:
+            caller.kill()
+            caller.wait(timeout=3)
+        for state in jobs.list_jobs(light=True):
+            pid = state.get("pid")
+            if pid and pid != os.getpgrp():
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass

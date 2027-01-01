@@ -116,7 +116,7 @@ def test_document_mentions_the_variables_and_flags():
     text = DOC.read_text(encoding="utf-8")
     for needle in ("TEXT_JUDGE_STATE_DIR", "TEXT_JUDGE_CACHE", "TEXT_JUDGE_CONFIG_DIR",
                    "--no-session-persistence", "--keep-responses", "--standalone",
-                   "--available-tools", "`claude`", "`copilot`", "`opencode`",
+                   "--ephemeral", "`codex`", "standard input", "--available-tools", "`claude`", "`copilot`", "`opencode`",
                    "<engine>", "<provider>", "<model>", "<n texts>",
                    "Español", "does **not** anonymise"):
         assert needle in text, needle

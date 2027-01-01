@@ -4,13 +4,13 @@ This document is for researchers who must explain to an ethics committee what
 happens to their data. `python3 -m text_judge privacy` (or `CLI privacy` in a
 plugin command) prints a short version of it with the real paths of your
 computer. Everything below is what the code of text-judge shows. Where
-something depends on the host CLI (Claude Code, Copilot CLI, opencode), this
+something depends on the host CLI (Claude Code, Copilot CLI, opencode, Codex CLI), this
 document says so instead of guessing.
 
 ## In one paragraph
 
 text-judge sends each text, one text per call, to the small model of the coding
-agent you already use (`claude`, `copilot` or `opencode`), through that agent's
+agent you already use (`claude`, `copilot`, `opencode` or `codex`), through that agent's
 own command line and under your own account. It sends nothing anywhere else.
 Its own files hold labels, ids, counts, timings and token figures, never your
 texts and never the model's full replies (unless you ask for them with
@@ -22,11 +22,16 @@ data. text-judge does **not** anonymise anything: anonymise first.
 
 Every call sends one text and one formulation of the rubric. Calls run one after
 another, never in parallel. In every engine the host CLI runs in an empty
-temporary directory (deleted after the call), with no standard input and with
-its tools switched off, so it sees nothing but the prompt.
+temporary directory (deleted after the call). Claude, Copilot and opencode
+receive prompts as command arguments. Codex receives UTF-8 on standard input.
+It uses the CLI's existing authentication. Model suggestions come from
+`codex app-server` without submitting any texts. Ephemeral mode prevents
+saved session files but cannot guarantee deletion of CLI logs or provider data.
+text-judge discards Codex diagnostics and keeps only generic failure messages.
 
 | Engine | What runs | Where the text is sent | text-judge controls | The host controls |
 |---|---|---|---|---|
+| `codex` | `codex exec --json --ephemeral --sandbox read-only --web-search disabled … -` | The model provider behind Codex CLI under your account | Fresh turn, shell and apps disabled, no memory reads, subagents or user config | CLI logging and provider retention policies |
 | `claude` | `claude -p <prompt> --output-format json --tools "" --no-session-persistence --strict-mcp-config --setting-sources "" --system-prompt ""` (`text_judge/engines/claude.py`) | The model provider behind Claude Code (Anthropic), under your account and its terms | The flags above: no tools, no MCP servers, no settings files, no saved session (`--no-session-persistence`), an empty system prompt | Anything Claude Code itself logs or retains, and the provider's retention policy |
 | `copilot` | `copilot -p <prompt> --output-format json --no-custom-instructions --disable-builtin-mcps --no-ask-user --available-tools "" --usage-output-file <temporary file>` (`text_judge/engines/copilot.py`) | The model provider behind GitHub Copilot, under your account and its terms | No tools, no custom instructions, no built-in MCP servers, no questions to the user. It also reads your Copilot balance with `gh api /copilot_internal/user` before and after a run; no text is sent in that request | Anything Copilot CLI itself logs or retains, and the provider's retention policy |
 | `opencode` | `opencode run --standalone --format json --agent judge --model <model> <prompt>`, with a `judge` agent that has every tool disabled and every permission denied (`text_judge/engines/opencode.py`) | The model provider you chose in opencode, under your account and its terms | `--standalone` (a private server), the deny-all `judge` agent, the empty directory | Anything opencode itself logs or retains, and the provider's retention policy |

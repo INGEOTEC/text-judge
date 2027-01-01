@@ -7,7 +7,7 @@ title: "Install"
 - `python3`. text-judge uses the standard library only, so there is nothing to
   `pip install`.
 - The command-line tool of the host that will label, installed and logged in:
-  `claude`, `copilot` or `opencode`. For opencode you also need a configured
+  `claude`, `copilot`, `opencode` or `codex`. For opencode you also need a configured
   provider and model (see [Engines](engines.qmd#opencode)).
 
 ## Claude Code {#claude-code}
@@ -90,10 +90,47 @@ opencode plugin remove git+https://github.com/INGEOTEC/text-judge
 
 With the plain files, pull the checkout and run the installer again.
 
+## Codex CLI {#codex}
+
+Codex labels texts through the Python CLI. It has no text-judge plugin
+commands. On macOS or Linux, this example uses Bash, Node.js with npm,
+Git and Python 3. For other installation options see the
+[official Codex CLI guide](https://learn.chatgpt.com/docs/codex/cli).
+
+```bash
+npm install -g @openai/codex
+command -v codex
+codex --version
+```
+
+If the shell cannot find `codex`, add npm's global binary directory to
+`PATH`. Run `codex login` and follow the sign-in prompts, then
+[check authentication](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+with `codex login status`.
+
+```bash
+git clone https://github.com/INGEOTEC/text-judge
+cd text-judge
+python3 -m text_judge config engines
+python3 -m text_judge config models codex
+```
+
+`config engines` checks for the executable only. A successful lookup
+does not confirm sign-in. Choose an explicit model ID your account can
+use. If discovery fails or the list is empty, enter a known ID manually.
+
+```bash
+read -r -p "Codex model ID: " MODEL
+python3 -m text_judge config set --project engine codex
+python3 -m text_judge config set --project models.codex "$MODEL"
+```
+
+Try the [two-text Delitos pilot](delitos.qmd#codex-run).
+
 ## The CLI alone {#the-cli-alone}
 
 Every command of the plugin runs the same command-line tool, which you can use
-without any host. From a clone of the repository:
+without a plugin. From a clone of the repository:
 
 ```
 python3 -m text_judge --help

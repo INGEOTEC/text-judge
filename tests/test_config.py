@@ -49,7 +49,9 @@ def test_valid_keys():
                             "models.copilot", "limits.copilot.calls_per_5h",
                             "limits.copilot.calls_per_day",
                             "models.opencode", "limits.opencode.calls_per_5h",
-                            "limits.opencode.calls_per_day"]
+                            "limits.opencode.calls_per_day",
+                            "models.codex", "limits.codex.calls_per_5h",
+                            "limits.codex.calls_per_day"]
 
 
 def test_opencode_keys_are_accepted(tmp_path):
@@ -252,3 +254,15 @@ def test_resolve_run_no_model(tmp_path, monkeypatch):
     with pytest.raises(ConfigError, match="/text-judge:init"):
         resolve_run(load())
     assert resolve_run(load(), model="m").model == "m"
+
+
+def test_codex_session_respects_engine_and_overrides(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODEX_THREAD_ID", "test")
+    monkeypatch.setenv("PATH", "")
+    assert resolve_run(load()).engine == "claude"
+    set_value(config.global_path(), "models.codex", "manual")
+    set_value(config.global_path(), "engine", "codex")
+    assert resolve_run(load()).model == "manual"
+    for name in ("claude", "copilot", "opencode"):
+        assert resolve_run(load(), engine=name, model="override").engine == name

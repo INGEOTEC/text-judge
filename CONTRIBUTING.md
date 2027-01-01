@@ -6,7 +6,7 @@ make yours easy to merge.
 ## Ground rules
 
 - **Standard library only.** text-judge needs `python3` and the command-line
-  tool of the host that labels (`claude`, `copilot` or `opencode`), and nothing
+  tool of the host that labels (`claude`, `copilot`, `opencode` or `codex`), and nothing
   to install: even Excel files are read with the standard library. The renderer
   (`scripts/opencode_commands.py`) and the installer
   (`scripts/install_opencode.py`) use the standard library only, and
@@ -20,7 +20,7 @@ make yours easy to merge.
   prompt.
 - **The tests never call a real host CLI, and need no network.** They use the
   `fake_cli` fixture of `tests/conftest.py`, which puts fake `claude`, `copilot`
-  and `opencode` executables first on `PATH`, and the download of the Delitos
+  `opencode` and `codex` executables first on `PATH`, and the download of the Delitos
   corpus is replaced in the tests that touch it. `conftest.py` also points the
   cache, configuration and state directories at a temporary directory, so no test
   reads or writes the user's own files.
@@ -34,6 +34,13 @@ make yours easy to merge.
   `docs/privacy.md` (and the privacy page of the site) in the same pull request.
 - **English everywhere**: code, comments, docstrings, command files, commit
   messages.
+
+Give each engine a level-two Install section and a home table row linking
+to it. For Codex CLI, show Python examples in place of guided commands.
+Check the rendered Install table of contents as well as the source headings. Exercise discovery and inference
+with `fake_codex` and keep process-group tests in disposable sessions.
+Check the Delitos shell examples against the CLI parser without downloading
+data or calling a model. Keep historical measurements separate from examples.
 
 ## Running the tests
 
@@ -67,7 +74,8 @@ cover:
   `test_codebook.py` (codebook to rubric), `test_runner.py` (one text per call,
   resuming, back-off), `test_report.py`, `test_agreement.py`;
 - the host engines: `test_engines_base.py`, `test_claude_engine.py`,
-  `test_copilot_engine.py`, `test_copilot_cost.py`, `test_opencode_engine.py`;
+  `test_copilot_engine.py`, `test_copilot_cost.py`, `test_opencode_engine.py`,
+  `test_codex_engine.py`;
 - your own data: `test_table.py`, `test_xlsx.py`, `test_export.py`,
   `test_pilot.py`, `test_estimate.py`, `test_jobs.py`, `test_data.py`;
 - configuration, limits and privacy: `test_config.py`, `test_usage.py`,
@@ -124,7 +132,8 @@ when other pages link to it.
 their anchors resolve, that no page points at the README, that the install lines
 are the README's, that every command in `commands/` and every subcommand of the
 CLI is on the Command line page, that every exit code is documented, that the
-home page and the README name the three hosts with their links, that the
+home page and the README name the three plugin hosts with their links,
+that all four classification engines are documented and that the
 opencode spelling (`/text-judge/<name>`) is on the home page and the Command
 line page, that the Privacy page carries every section heading of
 `docs/privacy.md` and the full text of two of its sections, that the Delitos page

@@ -45,15 +45,17 @@ def error_for(message: str) -> EngineError:
 
 
 def run_isolated(argv: list[str], timeout: float,
-                 env: dict | None = None) -> subprocess.CompletedProcess:
-    """Run ``argv`` in a fresh empty temporary directory, with no stdin.
+                 env: dict | None = None, *, stdin: str | None = None) -> subprocess.CompletedProcess:
+    """Run ``argv`` in a fresh empty temporary directory, with optional UTF-8 input.
 
     The exit status is not interpreted here; each engine does it.
     """
     with tempfile.TemporaryDirectory() as cwd:
         try:
             return subprocess.run(
-                argv, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+                argv, cwd=cwd, stdin=subprocess.DEVNULL if stdin is None else None,
+                input=stdin, encoding="utf-8" if stdin is not None else None,
+                capture_output=True,
                 text=True, timeout=timeout, env=env)
         except FileNotFoundError as exc:
             raise EngineMissing(f"{argv[0]}: command not found") from exc
