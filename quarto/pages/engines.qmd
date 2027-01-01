@@ -2,11 +2,34 @@
 title: "Engines"
 ---
 
-The engine is the host whose small model does the labelling. Choose it with
-`/text-judge:init` (`/text-judge/init` in opencode), with
-`config set models.<engine> <model>`, or per run with `--engine` and `--model`.
+The engine is the CLI that labels each text. Select it with
+`python3 -m text_judge config set engine NAME` or override the settings
+for one run with `--engine` and `--model`.
 See [Configuration & limits](configuration.qmd#settings) for how the settings
 combine.
+
+## Codex CLI {#codex}
+
+Use `--engine codex --model ID` from the [Python CLI](install.qmd#the-cli-alone) with an authenticated
+`codex` executable on `PATH`. Running inside Codex does not switch engines.
+Claude remains the default.
+
+`python3 -m text_judge config models codex` asks `codex app-server` for
+visible models without making an inference call. It lists a visible reported
+default first. Suggestions depend on your account and CLI. If discovery fails
+or times out after five seconds, the list can be empty. Supply an ID you
+know works with `--model` or set `models.codex`. Neither route requires discovery.
+
+Each call starts `codex exec --json --ephemeral` in a fresh empty directory
+with a read-only sandbox. The prompt arrives on standard input. Shell, web
+search, apps, hooks, image generation, subagents and memory reads are disabled.
+Only the final assistant answer from a successful turn is scored. See
+[Privacy](privacy.qmd) for retention limits.
+
+The ledger records reported input and output tokens and uses the requested
+model ID if Codex omits it. Missing counts and cost remain unknown.
+[Local call limits](configuration.qmd#limits) apply. Try the
+[Delitos pilot](delitos.qmd#codex-run) before a full run.
 
 ## Claude Code {#claude}
 

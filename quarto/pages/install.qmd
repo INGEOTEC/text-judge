@@ -7,7 +7,7 @@ title: "Install"
 - `python3`. text-judge uses the standard library only, so there is nothing to
   `pip install`.
 - The command-line tool of the host that will label, installed and logged in:
-  `claude`, `copilot` or `opencode`. For opencode you also need a configured
+  `claude`, `copilot`, `opencode` or `codex`. For opencode you also need a configured
   provider and model (see [Engines](engines.qmd#opencode)).
 
 ## Claude Code {#claude-code}
@@ -93,7 +93,7 @@ With the plain files, pull the checkout and run the installer again.
 ## The CLI alone {#the-cli-alone}
 
 Every command of the plugin runs the same command-line tool, which you can use
-without any host. From a clone of the repository:
+without a plugin. From a clone of the repository:
 
 ```
 python3 -m text_judge --help
@@ -104,6 +104,18 @@ From anywhere else, point `PYTHONPATH` at the clone:
 ```
 PYTHONPATH=/path/to/text-judge python3 -m text_judge --help
 ```
+
+Install Codex CLI, put `codex` on your `PATH` and sign in through the CLI.
+Codex has no text-judge plugin commands. From the root of the clone, run
+
+```bash
+python3 -m text_judge config engines
+python3 -m text_judge config models codex
+```
+
+The installation check only finds the executable. Choose a model ID your
+account can use, even if discovery returns an empty list. See the
+[Codex example](delitos.qmd#codex-run).
 
 Next: [Configuration & limits](configuration.qmd) and
 [Label your data](label.qmd).

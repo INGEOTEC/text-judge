@@ -25,6 +25,39 @@ The corpus and the reference labels come from the public release `datos-v1` of
 They are downloaded once into `~/.cache/text-judge` (or `$TEXT_JUDGE_CACHE`),
 outside the repository, and are never committed; neither are results files.
 
+### Running with Codex CLI {#codex-run}
+
+This procedure has no measured Codex results here. The tables below describe
+the historical Haiku run and Qwen references. From the repository root, use
+an [authenticated Codex CLI](engines.qmd#codex) and choose a lightweight model
+available to your account. The first suggestion may be the default, which
+need not be the lightest. If the list is empty, enter a known model ID.
+
+```bash
+python3 -m text_judge config models codex
+read -r -p "Codex model ID: " MODEL
+python3 -m text_judge fetch-delitos
+python3 -m text_judge predict --dataset delitos --rubric examples/delitos/rubric.json \
+    --engine codex --model "$MODEL" --limit 2 --out runs/delitos-codex-pilot.jsonl
+```
+
+Check the two-text pilot for six completed pairs (two texts × three
+formulations). Keep the same shell and model for the full 1,080 pairs.
+Use a fresh output path if you change models.
+
+```bash
+python3 -m text_judge predict --dataset delitos --rubric examples/delitos/rubric.json \
+    --engine codex --model "$MODEL" --out runs/delitos-codex.jsonl
+```
+
+If interrupted, repeat that command with the same output path to resume.
+After `complete: 1080/1080 pairs`, compare with the published reference.
+
+```bash
+python3 -m text_judge report runs/delitos-codex.jsonl \
+    --rubric examples/delitos/rubric.json --dataset delitos --reference-delitos
+```
+
 ## A run with Claude Code (haiku) {#claude-haiku}
 
 The Delitos test set (360 texts) labelled with the three formulations of

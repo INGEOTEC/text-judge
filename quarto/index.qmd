@@ -7,8 +7,10 @@ toc: false
 ::: {.home-lead}
 A plugin for [Claude Code](https://claude.com/product/claude-code),
 [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai) that classifies text with the small model
-of the host it is installed in. *In development: Stage 1 predicts with a rubric
+and [opencode](https://opencode.ai) that classifies text from a rubric.
+These three plugin hosts provide commands. The Python CLI supports four
+classification engines — `claude`, `copilot`, `opencode` and `codex`.
+Use Codex CLI from a shell with `--engine codex --model ID`. *In development: Stage 1 predicts with a rubric
 and no training set; the other modes are planned.*
 
 The classifier is a language model acting as a judge. The classes are described
@@ -34,8 +36,10 @@ See [How it works](pages/how-it-works.qmd).
 
 ## Where it runs
 
-text-judge works in three hosts. The model that labels is the small model of
-the host you choose.
+Choose a plugin host below for guided labelling. To use
+[Codex CLI](pages/engines.qmd#codex), follow the
+[standalone installation](pages/install.qmd#the-cli-alone) and try the
+[two-text Delitos pilot](pages/delitos.qmd#codex-run).
 
 | Host | Installed with | Commands |
 |---|---|---|
@@ -119,8 +123,7 @@ nowhere else. See [Privacy](pages/privacy.qmd).
   consistency and why one text per call.
 - [Label your data](pages/label.qmd): from your table and your codebook to a
   labelled table, step by step.
-- [Engines](pages/engines.qmd): Claude Code, GitHub Copilot CLI and opencode as
-  the judge.
+- [Engines](pages/engines.qmd): Claude Code, GitHub Copilot CLI, opencode and Codex CLI.
 - The reference: [Configuration & limits](pages/configuration.qmd),
   [Command line](pages/command-line.qmd), [Privacy](pages/privacy.qmd) and
   [Replication: Delitos](pages/delitos.qmd).

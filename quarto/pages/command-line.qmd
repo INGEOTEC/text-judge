@@ -22,6 +22,18 @@ The commands above run these subcommands of the command-line tool, which you can
 also use directly as `python3 -m text_judge <name>`. `--help` gives the options
 of each one (`python3 -m text_judge <name> --help`).
 
+For [Codex CLI](engines.qmd#codex), use the shell directly. This example
+starts a background run from a clone. Use the job ID it prints with
+`python3 -m text_judge status JOB_ID` or `python3 -m text_judge stop JOB_ID`.
+
+```bash
+python3 -m text_judge config models codex
+read -r -p "Codex model ID: " MODEL
+python3 -m text_judge start --dataset delitos --rubric examples/delitos/rubric.json \
+    --engine codex --model "$MODEL" --out runs/delitos-codex-job.jsonl
+python3 -m text_judge usage --engine codex
+```
+
 | subcommand | what it does |
 |---|---|
 | `predict --dataset D --rubric R --out FILE` | label every text with every formulation of the rubric, one text and one formulation per call, sequentially; re-running the same command resumes. `--input FILE` takes your own CSV, TSV, Excel or JSON-lines file instead of `--dataset` |

@@ -415,3 +415,42 @@ def test_manifest_homepages_are_untouched():
         path = ROOT / name
         if path.is_file():
             assert "ingeotec.github.io" not in path.read_text(), name
+
+
+def test_classification_engines_are_documented_separately_from_plugin_hosts():
+    from text_judge.engines import ENGINES
+
+    for engine in ENGINES:
+        for text in (README, page("index.qmd"), page("pages/install.qmd"),
+                     page("pages/privacy.qmd"), (ROOT / "CONTRIBUTING.md").read_text()):
+            assert f"`{engine}`" in text
+        assert f"--engine {engine}" in page("pages/engines.qmd")
+
+
+def test_codex_setup_and_limits():
+    for name in NAVBAR_PAGES:
+        assert "Codex" in page(name), name
+    settings = page("pages/configuration.qmd")
+    for key in ("models.codex", "limits.codex.calls_per_5h", "limits.codex.calls_per_day"):
+        assert key in settings
+    assert "--engine codex" in page("pages/command-line.qmd")
+
+
+def test_delitos_codex_examples_parse_without_running():
+    import shlex
+    from text_judge.cli import build_parser
+
+    running = sections(page("pages/delitos.qmd"))["## Running it {#running-it}"]
+    example = running.split("{#codex-run}", 1)[1].replace("\\\n", " ")
+    parser = build_parser()
+    commands = [parser.parse_args(shlex.split(line)) for line in
+                re.findall(r"^python3 -m text_judge (.+)$", example, re.M)]
+    assert "config models codex" in example
+    pilot, full = [args for args in commands if args.command == "predict"]
+    assert pilot.limit == 2 and full.limit is None and pilot.out != full.out
+    for args in (pilot, full):
+        assert args.engine == "codex" and args.model == "$MODEL"
+        assert args.dataset == "delitos" and args.rubric == "examples/delitos/rubric.json"
+    report, = [args for args in commands if args.command == "report"]
+    assert report.results == full.out and report.reference_delitos
+    assert report.dataset == full.dataset and report.rubric == full.rubric

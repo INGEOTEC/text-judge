@@ -9,8 +9,10 @@
 
 A plugin for [Claude Code](https://claude.com/product/claude-code),
 [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai) that classifies text with the small model
-of the host it is installed in. *In development: Stage 1 (below) predicts with
+and [opencode](https://opencode.ai) that classifies text from a rubric.
+These three plugin hosts provide commands. The Python CLI supports four
+classification engines — `claude`, `copilot`, `opencode` and `codex`.
+Use Codex CLI from a shell with `--engine codex --model ID`. *In development: Stage 1 (below) predicts with
 a rubric and no training set; the other modes are planned.*
 
 The classifier is a language model acting as a judge. The classes are described
@@ -240,6 +242,32 @@ only moves when a full credit is crossed), so for short runs read the line
 `balance (quota_remaining) dropped by`, which has a resolution of 0.1 credits.
 The figure is **exact only while nothing else uses this Copilot account**; the
 per-call credits in `usage` are Copilot's own estimate.
+
+### Codex CLI
+
+Install Codex CLI, put `codex` on your `PATH` and sign in through the CLI.
+Codex has no text-judge plugin commands. From the root of the clone, run
+
+```bash
+python3 -m text_judge config engines
+python3 -m text_judge config models codex
+```
+
+The installation check only finds the executable. Choose a model ID your
+account can use, even if discovery returns an empty list.
+
+```bash
+read -r -p "Codex model ID: " MODEL
+python3 -m text_judge predict --dataset delitos --limit 2 \
+    --rubric examples/delitos/rubric.json --engine codex --model "$MODEL" \
+    --out runs/delitos-codex-pilot.jsonl
+python3 -m text_judge usage --engine codex
+```
+
+Each text and formulation goes through stdin to a fresh ephemeral turn.
+Reported token counts appear in the ledger. Cost stays unknown and
+`limits.codex.calls_per_5h` and `limits.codex.calls_per_day` count only local
+text-judge calls. See the [full Delitos procedure](https://ingeotec.github.io/text-judge/pages/delitos.html#codex-run).
 
 ### opencode
 

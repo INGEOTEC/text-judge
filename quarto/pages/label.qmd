@@ -8,6 +8,9 @@ path is one command: `/text-judge:label` in Claude Code and Copilot CLI. The
 pages write the commands as `/text-judge:<name>`; opencode spells them
 `/text-judge/<name>`, so there it is `/text-judge/label`.
 
+For Codex CLI, use the [Python subcommands](command-line.qmd#subcommands)
+with your rubric and pass `--engine codex --model ID` to `pilot` and `predict`.
+
 ## A walkthrough {#walkthrough}
 
 You have `encuesta.csv`: 5,000 open answers of a survey and a codebook with four

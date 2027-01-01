@@ -23,6 +23,19 @@ found from the current directory upwards) and command-line flags
 (`--engine`, `--model`, `--pause`); each one overrides the previous. An
 explicit `null` in the project file lifts a global limit.
 
+### Selecting Codex
+
+Choose an explicit model ID, even when the list suggests a default. If the
+list is empty, enter an ID available to your account. These settings apply
+to the current project.
+
+```bash
+python3 -m text_judge config models codex
+read -r -p "Codex model ID: " MODEL
+python3 -m text_judge config set --project models.codex "$MODEL"
+python3 -m text_judge config set --project engine codex
+```
+
 ## Consumption and limits {#limits}
 
 Every call is recorded in a **user-wide ledger**
@@ -34,6 +47,15 @@ text, a prompt or a path.
 python3 -m text_judge usage --engine claude
 python3 -m text_judge config set limits.claude.calls_per_5h 100
 python3 -m text_judge config set limits.claude.calls_per_day 400
+```
+
+For Codex, the following example sets local budgets and shows usage,
+including reported tokens. It cannot read the account's remaining quota.
+
+```bash
+python3 -m text_judge config set limits.codex.calls_per_5h 100
+python3 -m text_judge config set limits.codex.calls_per_day 400
+python3 -m text_judge usage --engine codex
 ```
 
 When a configured limit is reached, `predict` stops **before** the call that
