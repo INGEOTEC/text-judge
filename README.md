@@ -273,6 +273,11 @@ half hours with `haiku`; repeat the `predict` command until it prints
 `complete: 1080/1080 pairs`. The numbers of such a run are in
 [docs/replication/delitos-claude-haiku.md](docs/replication/delitos-claude-haiku.md).
 
+On 360 Delitos texts, `gpt-6-luna` agreed across all three formulations on
+340 texts (0.9444 consistency, 95% CI 0.9194–0.9667). The majority vote
+scored 0.8814 macro-recall and 0.8472 macro-F1 with no unknown labels.
+[Compare the Codex, Haiku and Qwen runs](docs/replication/delitos-codex-luna.md).
+
 To label your own texts, give `predict --input FILE` a CSV, TSV or Excel file
 (with `--text-column`; see Stage 2 below) or a JSON-lines file with `id` and
 `text` (and `gold`, optionally, for `report --gold FILE`), and your own rubric

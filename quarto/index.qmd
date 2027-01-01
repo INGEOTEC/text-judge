@@ -96,6 +96,11 @@ nowhere else. See [Privacy](pages/privacy.qmd).
 **Codex CLI.** Follow the [Codex setup](pages/install.qmd#codex) to select
 a project model, then run the [two-text Delitos pilot](pages/delitos.qmd#codex-run).
 
+On 360 Delitos texts, `gpt-6-luna` agreed across all three formulations on
+340 texts (0.9444 consistency, 95% CI 0.9194–0.9667). The majority vote
+scored 0.8814 macro-recall and 0.8472 macro-F1 with no unknown labels.
+[Compare the Codex, Haiku and Qwen runs](pages/delitos.qmd#codex-luna).
+
 **Guided plugin workflow**
 
 1. **Install** the plugin for your host (see [Install](pages/install.qmd)).
