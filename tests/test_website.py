@@ -497,3 +497,14 @@ def test_codex_install_navigation():
     assert f"({SITE_URL}pages/install.html#codex)" in README
     for name in ("configuration", "command-line", "label", "delitos"):
         assert "(install.qmd#codex)" in page(f"pages/{name}.qmd")
+
+
+def test_codex_skill_installation():
+    for body in (README, page("pages/install.qmd")):
+        assert "codex/skills/text-judge-*" in body
+        assert "Only after the maintainer lists" in body
+        assert "codex plugin marketplace add INGEOTEC/plugins\ncodex plugin add text-judge@ingeotec" in body
+        for verb in ("init", "define", "pilot", "classify", "label", "status"):
+            assert "$text-judge-" + verb in body
+            assert "$text-judge-" + verb in page("pages/command-line.qmd")
+    assert "$text-judge-label" in page("index.qmd")

@@ -8,9 +8,8 @@
 # text-judge
 
 A plugin for [Claude Code](https://claude.com/product/claude-code),
-[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai) that classifies text from a rubric.
-These three plugin hosts provide commands. The Python CLI supports four
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli),
+[opencode](https://opencode.ai) and Codex CLI that classifies text from a rubric. The Python CLI supports four
 classification engines — `claude`, `copilot`, `opencode` and `codex`.
 Use [Codex CLI](https://ingeotec.github.io/text-judge/pages/install.html#codex) from a shell with `--engine codex --model ID`. *In development: Stage 1 (below) predicts with
 a rubric and no training set; the other modes are planned.*
@@ -82,8 +81,8 @@ so uninstall the files first.
 
 ### Codex CLI
 
-Codex labels texts through the Python CLI. It has no text-judge plugin
-commands. On macOS or Linux, this example uses Bash, Node.js with npm,
+Codex CLI can host guided skills or label texts through the Python CLI.
+On macOS or Linux, this example uses Bash, Node.js with npm,
 Git and Python 3. For other installation options see the
 [official Codex CLI guide](https://learn.chatgpt.com/docs/codex/cli).
 
@@ -101,6 +100,38 @@ with `codex login status`.
 ```bash
 git clone https://github.com/INGEOTEC/text-judge
 cd text-judge
+```
+
+**Local skills.** From the clone, link the six skill directories into
+your personal skills directory. Keep the clone in place.
+
+```bash
+mkdir -p "$HOME/.agents/skills"
+for skill in "$PWD"/codex/skills/text-judge-*; do
+  ln -s "$skill" "$HOME/.agents/skills/"
+done
+```
+
+**Marketplace alternative.** Only after the maintainer lists text-judge
+in the INGEOTEC Codex marketplace, you can install the plugin instead:
+
+```bash
+codex plugin marketplace add INGEOTEC/plugins
+codex plugin add text-judge@ingeotec
+```
+
+Start a fresh Codex CLI session in your data project. Run
+`$text-judge-init --project` to choose the classification engine and model.
+Hosting the skills in Codex leaves that choice independent. Use
+`$text-judge-label "my data.csv"` for the guided workflow and
+`$text-judge-status` to check progress. For individual steps, use
+`$text-judge-define`, `$text-judge-pilot` and `$text-judge-classify`.
+The guided workflow asks you to approve the rubric and confirm the full run.
+
+**Shell setup.** To select Codex as the classification engine from the clone,
+continue with the following checks.
+
+```bash
 python3 -m text_judge config engines
 python3 -m text_judge config models codex
 ```

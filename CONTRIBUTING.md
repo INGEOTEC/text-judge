@@ -36,7 +36,7 @@ make yours easy to merge.
   messages.
 
 Give each engine a level-two Install section and a home table row linking
-to it. For Codex CLI, show Python examples in place of guided commands.
+to it. For Codex CLI, show both skills and Python examples.
 Check the rendered Install table of contents as well as the source headings. Exercise discovery and inference
 with `fake_codex` and keep process-group tests in disposable sessions.
 Check the Delitos shell examples against the CLI parser without downloading
@@ -57,8 +57,15 @@ command and not of CI. CI (`.github/workflows/ci.yml`) has two jobs: `tests`
 runs the suite on Python 3.10 and 3.13 with Node.js 22, and `manifests` checks
 that the JSON in `.claude-plugin/` and `package.json` parses, that every file in
 `commands/` has front matter with a `description:`, that
-`.claude-plugin/plugin.json`, `package.json` and `text_judge/__init__.py` carry
+`.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `package.json` and `text_judge/__init__.py` carry
 the same version, and that the version has a section in `CHANGELOG.md`.
+
+Edit `commands/*.md` for all hosts. Run `python3 scripts/codex_skills.py`,
+commit the generated `codex/skills/text-judge-*/SKILL.md` files with the source,
+then run `python3 scripts/codex_skills.py --check`. Keep both plugin manifests
+in sync. Follow the local installation in README to try `$text-judge-init`.
+The marketplace maintainer lists the repository root from
+`https://github.com/INGEOTEC/text-judge.git` separately.
 
 A single file or test, for a debugger:
 
@@ -132,7 +139,7 @@ when other pages link to it.
 their anchors resolve, that no page points at the README, that the install lines
 are the README's, that every command in `commands/` and every subcommand of the
 CLI is on the Command line page, that every exit code is documented, that the
-home page and the README name the three plugin hosts with their links,
+home page and the README name the four plugin hosts with their links,
 that all four classification engines are documented and that the
 opencode spelling (`/text-judge/<name>`) is on the home page and the Command
 line page, that the Privacy page carries every section heading of
@@ -183,10 +190,10 @@ an entry on the site's Command line page (`tests/test_website.py` checks it).
 ## Releasing
 
 1. In the pull request, add a `## [X.Y.Z] - YYYY-MM-DD` section to
-   `CHANGELOG.md` and bump the version in the three places it lives:
-   `.claude-plugin/plugin.json`, `package.json` (the opencode plugin's package)
+   `CHANGELOG.md` and bump the version in the four places it lives:
+   `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `package.json` (the opencode plugin's package)
    **and** `__version__` in `text_judge/__init__.py` (a plain literal). CI checks
-   that the three agree and that the version has a changelog section: otherwise
+   that the four agree and that the version has a changelog section: otherwise
    the `manifests` job fails.
 2. Merge. The `Release` workflow (`.github/workflows/release.yml`) tags `vX.Y.Z`
    on the merge commit and publishes the GitHub release, titled

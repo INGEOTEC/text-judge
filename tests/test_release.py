@@ -80,15 +80,17 @@ class Repo:
             assert out.returncode == 0, f"release.py {' '.join(args)} failed: {out.stderr}"
         return out
 
-    def write_manifests(self, plugin, package=None, project=None):
+    def write_manifests(self, plugin, package=None, project=None, codex=None):
         (self.dir / ".claude-plugin").mkdir(exist_ok=True)
         (self.dir / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": plugin}))
+        (self.dir / ".codex-plugin").mkdir(exist_ok=True)
+        (self.dir / ".codex-plugin" / "plugin.json").write_text(json.dumps({"version": codex or plugin}))
         (self.dir / "package.json").write_text(json.dumps({"version": package or plugin}))
         (self.dir / INIT).parent.mkdir(parents=True, exist_ok=True)
         (self.dir / INIT).write_text(init_py(project or plugin))
 
     def commit_version(self, version, sections=None, message=None):
-        """Commit the three version files at `version` and a changelog with `sections`."""
+        """Commit the four version files at `version` and a changelog with `sections`."""
         self.write_manifests(version)
         (self.dir / "CHANGELOG.md").write_text(changelog(*(sections or [version])))
         self._git("add", "-A")
@@ -157,7 +159,7 @@ def test_the_changelog_has_unreleased_and_then_0_1_0():
     assert "keepachangelog.com" in text
 
 
-def test_the_three_version_files_of_the_checkout_agree():
+def test_the_four_version_files_of_the_checkout_agree():
     out = run_in_checkout("manifests")
     assert out.returncode == 0, out.stderr
     assert "are all at" in out.stdout
@@ -198,6 +200,7 @@ def test_manifests_that_agree_pass(repo):
 @pytest.mark.parametrize(
     "kwargs, culprit",
     [
+        ({"codex": "0.1.0"}, ".codex-plugin/plugin.json has 0.1.0"),
         ({"package": "0.1.0"}, "package.json has 0.1.0"),
         ({"project": "0.1.0"}, f"{INIT} has 0.1.0"),
         ({"package": "0.3.0", "project": "0.1.0"}, f"{INIT} has 0.1.0"),
@@ -431,7 +434,7 @@ def test_ci_runs_the_tests_on_two_pythons_and_checks_the_manifests():
     assert "run: claude plugin validate" not in text
     assert "actions/setup-node@v7" in text
     assert 'node-version: "22"' in text
-    assert "for f in .claude-plugin/*.json package.json; do" in text
+    assert "for f in .claude-plugin/*.json .codex-plugin/*.json package.json; do" in text
     assert "uv" not in text.split()
 
 
