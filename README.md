@@ -112,6 +112,16 @@ for skill in "$PWD"/codex/skills/text-judge-*; do
 done
 ```
 
+**Checking the installation.** A temporary local catalog was tested with
+Codex CLI 0.180.0 and text-judge 0.1.0. In a fresh session, try
+`$text-judge-status` before configuring the project. If the skill is listed
+but file reads are denied, check the session's access to the installed
+directory. Nested macOS sandboxes can block shell commands even when discovery
+works. Run from a terminal with access to the clone and project. After setup,
+verify both `engine` and `models.codex` in `.text-judge.json` when using Codex
+for classification. Use the same home and state directories for job status
+as for launch.
+
 **Marketplace alternative.** Only after the maintainer lists text-judge
 in the INGEOTEC Codex marketplace, you can install the plugin instead:
 

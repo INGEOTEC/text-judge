@@ -227,3 +227,78 @@ for the first time. It finds 0.1.0 without a tag and publishes `v0.1.0` on the
 merge commit that brought 0.1.0 to `main`, which is `90fc0b5`, with the `[0.1.0]`
 section of the changelog as its notes. This is expected: it is the first release
 of text-judge, and it is made by the workflow, not by hand.
+
+## Live Codex CLI check (manual, outside CI)
+
+Use synthetic data and a separate allowance for host turns. Check `codex
+--version`, `codex exec --help`, `codex plugin marketplace add --help` and
+the manifest version. Create a private temporary directory with a fresh
+`HOME`, `CODEX_HOME`, XDG config and cache, and a project with spaces in its
+path. Keep state under that home across every process. Use existing authorized
+authentication without copying secrets (a temporary link to the existing
+auth file with the original protected from writes worked here). Check
+`codex login status`. Stop on authentication failure or missing target model.
+
+Extract `git archive HEAD` into `catalog/text-judge`. In the temporary
+`catalog/.agents/plugins/marketplace.json` use this local entry:
+
+```json
+{
+  "name": "ingeotec",
+  "interface": {"displayName": "INGEOTEC"},
+  "plugins": [{
+    "name": "text-judge",
+    "source": {"source": "local", "path": "./text-judge"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Developer Tools"
+  }]
+}
+```
+
+Run `codex plugin marketplace add /absolute/path/to/catalog` and
+`codex plugin add text-judge@ingeotec` inside that environment. Compare the
+reported installation recursively with the archive. Keep the public catalog
+untouched. Start a fresh session and use `codex exec resume` for user replies.
+
+Before any inference, put a counting wrapper named `codex` first on PATH
+for every text-judge process, including detached jobs. Invoke the host by
+absolute path. Pass discovery through. For each classification exec, require
+`--model gpt-6-luna`, exclusively lock a shared counter file, reject dispatch
+after one hour or 30 attempts, append and flush a reservation before unlocking,
+then exec the real binary. Never refund retries, refusals or cancellations.
+Record only counts, timings and process IDs. Check outputs and job logs for
+synthetic markers, excluding intentional pilot and labelled exports. Stop any
+remaining test jobs, verify child exit, unlink authentication and remove the
+temporary tree even on failure.
+
+### Observed on 2027-01-01
+
+Codex CLI 0.180.0 installed text-judge 0.1.0 from revision `6ff7a66` with
+an identical file tree. Three fresh sessions and nine resumed turns completed
+in about eight minutes. Two additional CLI argument errors started no turns.
+All six skills were discovered and exercised. Nested macOS Seatbelt denied
+shell reads (exit 71). For the workflow turns a disposable local MCP server
+exposed just installed skill reads with root verification, synthetic spec
+writing and installed Python CLI calls in the project. This verified real
+host interactions and engine calls. Direct nested shell execution remained
+unavailable. No MCP server is required by the plugin.
+
+- Status preserved the initial Claude setting. Init listed models and saved
+  Codex locally. A follow-up turn was needed to persist the model selection.
+  Check both settings before leaving init.
+- Define produced one formulation for two categories. After approval the
+  one-row pilot succeeded. Classify requested missing inputs. Declining left
+  the counter and output untouched. Explicit approval produced two correct
+  labels. Guided label used a prepared workspace spec, waited for rubric
+  approval, ran a two-row pilot and estimated before separate confirmation.
+  A fresh session delivered two correct labels and an empty review queue.
+- A separate three-row job with a 12-second pause progressed after launcher
+  exit. Status showed 1/3 during call two. Stop terminated the active child.
+  Restarting with identical arguments preserved the first pair and finished
+  with three unique correct pairs. The synthetic marker was absent from
+  results, job state, logs and usage.
+- The guard counted 11 attempts including one cancellation. Usage recorded
+  10 successes, 77,293 input and 237 output tokens, cost unknown. Requested
+  model and stored model ID were `gpt-6-luna`. The engine falls back to the
+  requested ID when events omit it, so the stored ID alone cannot independently
+  confirm provider routing. Test resources were removed.

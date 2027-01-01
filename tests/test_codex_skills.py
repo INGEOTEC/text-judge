@@ -105,3 +105,17 @@ def test_installed_root_and_project(tmp_path):
     shutil.copytree(ROOT / "text_judge", install / "text_judge")
     assert run().returncode == 0
     assert json.loads((project / ".text-judge.json").read_text())["pause"] == 7
+
+
+def test_status_preserves_project_engine(tmp_path):
+    project = tmp_path / "synthetic project"
+    project.mkdir()
+    config = project / ".text-judge.json"
+    config.write_text('{"engine":"claude"}')
+    before = config.read_bytes()
+    setup = skill("status").split("```sh\n")[1].split("```")[0]
+    command = skill("status").split("CLI` stands for `")[1].split("`")[0]
+    subprocess.run(["sh", "-c", setup + command + " status"], cwd=project, check=True,
+                   env=dict(os.environ, HOME=str(tmp_path), XDG_STATE_HOME=str(tmp_path / "state"),
+                            SKILL=str(SKILLS / "text-judge-status/SKILL.md")))
+    assert config.read_bytes() == before
