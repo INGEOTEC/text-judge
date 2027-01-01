@@ -12,7 +12,7 @@ A plugin for [Claude Code](https://claude.com/product/claude-code),
 and [opencode](https://opencode.ai) that classifies text from a rubric.
 These three plugin hosts provide commands. The Python CLI supports four
 classification engines — `claude`, `copilot`, `opencode` and `codex`.
-Use Codex CLI from a shell with `--engine codex --model ID`. *In development: Stage 1 (below) predicts with
+Use [Codex CLI](https://ingeotec.github.io/text-judge/pages/install.html#codex) from a shell with `--engine codex --model ID`. *In development: Stage 1 (below) predicts with
 a rubric and no training set; the other modes are planned.*
 
 The classifier is a language model acting as a judge. The classes are described
@@ -79,6 +79,43 @@ This writes the same commands to `~/.config/opencode/commands/text-judge/`;
 `python3 scripts/install_opencode.py --uninstall` removes them. Do not combine
 the two routes: while that directory exists the plugin registers none of its own,
 so uninstall the files first.
+
+### Codex CLI
+
+Codex labels texts through the Python CLI. It has no text-judge plugin
+commands. On macOS or Linux, this example uses Bash, Node.js with npm,
+Git and Python 3. For other installation options see the
+[official Codex CLI guide](https://learn.chatgpt.com/docs/codex/cli).
+
+```bash
+npm install -g @openai/codex
+command -v codex
+codex --version
+```
+
+If the shell cannot find `codex`, add npm's global binary directory to
+`PATH`. Run `codex login` and follow the sign-in prompts, then
+[check authentication](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+with `codex login status`.
+
+```bash
+git clone https://github.com/INGEOTEC/text-judge
+cd text-judge
+python3 -m text_judge config engines
+python3 -m text_judge config models codex
+```
+
+`config engines` checks for the executable only. A successful lookup
+does not confirm sign-in. Choose an explicit model ID your account can
+use. If discovery fails or the list is empty, enter a known ID manually.
+
+```bash
+read -r -p "Codex model ID: " MODEL
+python3 -m text_judge config set --project engine codex
+python3 -m text_judge config set --project models.codex "$MODEL"
+```
+
+Try the [two-text Delitos pilot](https://ingeotec.github.io/text-judge/pages/delitos.html#codex-run).
 
 ## Stage 1: predict
 
@@ -243,18 +280,9 @@ only moves when a full credit is crossed), so for short runs read the line
 The figure is **exact only while nothing else uses this Copilot account**; the
 per-call credits in `usage` are Copilot's own estimate.
 
-### Codex CLI
+### Classifying with Codex
 
-Install Codex CLI, put `codex` on your `PATH` and sign in through the CLI.
-Codex has no text-judge plugin commands. From the root of the clone, run
-
-```bash
-python3 -m text_judge config engines
-python3 -m text_judge config models codex
-```
-
-The installation check only finds the executable. Choose a model ID your
-account can use, even if discovery returns an empty list.
+Follow the [Codex CLI setup](https://ingeotec.github.io/text-judge/pages/install.html#codex) first.
 
 ```bash
 read -r -p "Codex model ID: " MODEL

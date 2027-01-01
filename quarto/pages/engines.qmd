@@ -10,8 +10,8 @@ combine.
 
 ## Codex CLI {#codex}
 
-Use `--engine codex --model ID` from the [Python CLI](install.qmd#the-cli-alone) with an authenticated
-`codex` executable on `PATH`. Running inside Codex does not switch engines.
+Follow the [Codex setup](install.qmd#codex), then pass
+`--engine codex --model ID` to `predict`. Running inside Codex does not switch engines.
 Claude remains the default.
 
 `python3 -m text_judge config models codex` asks `codex app-server` for

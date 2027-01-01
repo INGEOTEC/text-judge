@@ -29,7 +29,7 @@ outside the repository, and are never committed; neither are results files.
 
 This procedure has no measured Codex results here. The tables below describe
 the historical Haiku run and Qwen references. From the repository root, use
-an [authenticated Codex CLI](engines.qmd#codex) and choose a lightweight model
+an [authenticated Codex CLI](install.qmd#codex) and choose a lightweight model
 available to your account. The first suggestion may be the default, which
 need not be the lightest. If the list is empty, enter a known model ID.
 

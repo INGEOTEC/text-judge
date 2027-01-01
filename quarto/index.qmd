@@ -36,16 +36,15 @@ See [How it works](pages/how-it-works.qmd).
 
 ## Where it runs
 
-Choose a plugin host below for guided labelling. To use
-[Codex CLI](pages/engines.qmd#codex), follow the
-[standalone installation](pages/install.qmd#the-cli-alone) and try the
-[two-text Delitos pilot](pages/delitos.qmd#codex-run).
+All four engines can label texts. The first three also offer guided
+plugin commands. Codex users run the Python CLI from a clone.
 
-| Host | Installed with | Commands |
+| Classification engine | Setup | Guided command or Python CLI |
 |---|---|---|
 | [Claude Code](https://claude.com/product/claude-code) | [`/plugin install text-judge@ingeotec`](pages/install.qmd#claude-code) | `/text-judge:label` |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) | [`copilot plugin install text-judge@ingeotec`](pages/install.qmd#github-copilot-cli) | `/text-judge:label` |
 | [opencode](https://opencode.ai) | [`opencode plugin add git+https://github.com/INGEOTEC/text-judge`](pages/install.qmd#opencode) | `/text-judge/label` |
+| [Codex CLI](pages/install.qmd#codex) | [`npm install -g @openai/codex`](pages/install.qmd#codex) | `python3 -m text_judge config models codex` |
 
 The pages write the commands as `/text-judge:<name>`; in opencode they are
 spelled `/text-judge/<name>`, with a `/`.
@@ -96,6 +95,11 @@ nowhere else. See [Privacy](pages/privacy.qmd).
 
 ## Getting started
 
+**Codex CLI.** Follow the [Codex setup](pages/install.qmd#codex) to select
+a project model, then run the [two-text Delitos pilot](pages/delitos.qmd#codex-run).
+
+**Guided plugin workflow**
+
 1. **Install** the plugin for your host (see [Install](pages/install.qmd)).
 2. **Choose the engine and the model** from your agent:
 
@@ -118,7 +122,7 @@ nowhere else. See [Privacy](pages/privacy.qmd).
 ## Where to go next
 
 - [Install](pages/install.qmd): requirements, and the install in Claude Code,
-  GitHub Copilot CLI, opencode and as a bare CLI.
+  GitHub Copilot CLI, opencode, Codex CLI and the standalone Python CLI.
 - [How it works](pages/how-it-works.qmd): rubric, formulations, majority vote,
   consistency and why one text per call.
 - [Label your data](pages/label.qmd): from your table and your codebook to a

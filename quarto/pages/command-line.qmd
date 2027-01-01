@@ -22,7 +22,7 @@ The commands above run these subcommands of the command-line tool, which you can
 also use directly as `python3 -m text_judge <name>`. `--help` gives the options
 of each one (`python3 -m text_judge <name> --help`).
 
-For [Codex CLI](engines.qmd#codex), use the shell directly. This example
+For [Codex CLI](install.qmd#codex), use the shell directly. This example
 starts a background run from a clone. Use the job ID it prints with
 `python3 -m text_judge status JOB_ID` or `python3 -m text_judge stop JOB_ID`.
 

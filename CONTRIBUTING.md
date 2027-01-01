@@ -35,7 +35,9 @@ make yours easy to merge.
 - **English everywhere**: code, comments, docstrings, command files, commit
   messages.
 
-Codex CLI is a classification engine only. Exercise discovery and inference
+Give each engine a level-two Install section and a home table row linking
+to it. For Codex CLI, show Python examples in place of guided commands.
+Check the rendered Install table of contents as well as the source headings. Exercise discovery and inference
 with `fake_codex` and keep process-group tests in disposable sessions.
 Check the Delitos shell examples against the CLI parser without downloading
 data or calling a model. Keep historical measurements separate from examples.

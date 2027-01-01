@@ -25,7 +25,7 @@ explicit `null` in the project file lifts a global limit.
 
 ### Selecting Codex
 
-Choose an explicit model ID, even when the list suggests a default. If the
+After [Codex setup](install.qmd#codex), choose an explicit model ID, even when the list suggests a default. If the
 list is empty, enter an ID available to your account. These settings apply
 to the current project.
 
