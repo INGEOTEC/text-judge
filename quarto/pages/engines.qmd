@@ -12,6 +12,7 @@ combine.
 
 Follow the [Codex setup](install.qmd#codex), then pass
 `--engine codex --model ID` to `predict`. Running inside Codex does not switch engines.
+Use `$text-judge-init --project` to choose any installed engine for guided runs.
 Claude remains the default.
 
 `python3 -m text_judge config models codex` asks `codex app-server` for

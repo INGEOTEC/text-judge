@@ -27,8 +27,7 @@ outside the repository, and are never committed; neither are results files.
 
 ### Running with Codex CLI {#codex-run}
 
-This procedure has no measured Codex results here. The tables below describe
-the historical Haiku run and Qwen references. From the repository root, use
+See the [measured Codex results](#codex-luna) below. From the repository root, use
 an [authenticated Codex CLI](install.qmd#codex) and choose a lightweight model
 available to your account. The first suggestion may be the default, which
 need not be the lightest. If the list is empty, enter a known model ID.
@@ -38,7 +37,7 @@ python3 -m text_judge config models codex
 read -r -p "Codex model ID: " MODEL
 python3 -m text_judge fetch-delitos
 python3 -m text_judge predict --dataset delitos --rubric examples/delitos/rubric.json \
-    --engine codex --model "$MODEL" --limit 2 --out runs/delitos-codex-pilot.jsonl
+    --engine codex --model "$MODEL" --limit 2 --max-calls 6 --out runs/delitos-codex-pilot.jsonl
 ```
 
 Check the two-text pilot for six completed pairs (two texts × three
@@ -47,7 +46,7 @@ Use a fresh output path if you change models.
 
 ```bash
 python3 -m text_judge predict --dataset delitos --rubric examples/delitos/rubric.json \
-    --engine codex --model "$MODEL" --out runs/delitos-codex.jsonl
+    --engine codex --model "$MODEL" --max-seconds 480 --out runs/delitos-codex.jsonl
 ```
 
 If interrupted, repeat that command with the same output path to resume.
@@ -57,6 +56,34 @@ After `complete: 1080/1080 pairs`, compare with the published reference.
 python3 -m text_judge report runs/delitos-codex.jsonl \
     --rubric examples/delitos/rubric.json --dataset delitos --reference-delitos
 ```
+
+## Codex CLI results {#codex-luna}
+
+On 360 Delitos texts, `gpt-6-luna` agreed across all three formulations on
+340 texts (0.9444 consistency, 95% CI 0.9194–0.9667). The majority vote
+scored 0.8814 macro-recall and 0.8472 macro-F1 with no unknown labels.
+
+| judge | consistency [95 % CI] | macro-recall | macro-F1 | unk rate |
+|---|---|---|---|---|
+| Codex (`gpt-6-luna`) | 0.9444 [0.9194, 0.9667] | 0.8814 | 0.8472 | 0.0000 |
+| Claude haiku (`claude-haiku-5-5`) | 0.9500 [0.9278, 0.9694] | 0.8735 | 0.8480 | 0.0000 |
+| Qwen3.5 0.8B (reference) | 0.0083 [0.0000, 0.0194] | 0.5088 | 0.1936 | 0.0000 |
+| Qwen3.5 2B (reference) | 0.8889 [0.8556, 0.9194] | 0.6549 | 0.4549 | 0.0000 |
+| Qwen3.5 4B (reference) | 0.8917 [0.8583, 0.9222] | 0.7022 | 0.7495 | 0.0000 |
+
+Luna's macro-recall was 0.0079 higher than Haiku's, while its macro-F1
+was 0.0008 lower. Their consistency intervals overlap. Both scored above
+all three published Qwen runs on consistency and both vote metrics.
+These single runs describe the observed differences without establishing
+statistical significance. Consistency measures agreement across prompts,
+which can include agreement on an incorrect label.
+
+On 2027-01-01, Codex CLI 0.180.0 completed 1,080 unique pairs in 17
+slices. The separate pilot took six calls. Production took 1,101 attempts,
+including 21 failures. Active slices took about 2 h 6 min. An interruption
+after 998 pairs added about 1 h 39 min. The
+[aggregate run record](https://github.com/INGEOTEC/text-judge/blob/main/docs/replication/delitos-codex-luna.md)
+includes the budget, token counts and reproduction steps.
 
 ## A run with Claude Code (haiku) {#claude-haiku}
 

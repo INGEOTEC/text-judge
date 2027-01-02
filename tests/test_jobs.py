@@ -470,6 +470,15 @@ if main(["start", *sys.argv[1:]]) == 0:
             wait_for(lambda: (work / "release.terminated").exists())
             wait_for(lambda: not jobs._alive(child["pid"]))
             wait_for(lambda: jobs.job_status(job)["status"] == "stopped")
+            assert jobs.job_status(job)["pairs_done"] == 1
+            gate.touch()
+            resumed = jobs.create_job(args, work)
+            resumed_pid = jobs.spawn(resumed)
+            wait_for(lambda: jobs.job_status(resumed)["status"] == "complete")
+            wait_for(lambda: os.waitpid(resumed_pid, os.WNOHANG)[0] == resumed_pid)
+            # One completed, one cancelled, two remaining after resume.
+            assert len(fake_codex.read_text().splitlines()) == 4
+            assert "PRIVATE" not in (resumed / "log.txt").read_text()
         else:
             gate.touch()
             wait_for(lambda: jobs.job_status(job)["status"] == "complete")
@@ -477,14 +486,19 @@ if main(["start", *sys.argv[1:]]) == 0:
             assert status["attempts"] == 1
             assert status["pairs_done"] == status["pairs_total"] == 3
             assert len(fake_codex.read_text().splitlines()) == 3
-        assert "PRIVATE" not in (job / "log.txt").read_text()
+        rows = list(map(json.loads, (work / "out.jsonl").read_text().splitlines()))
+        assert len(rows) == len({(r["id"], r["formulation"]) for r in rows}) == 3
+        assert all(r["model_id"] == "manual" and r["label"] == "delito" for r in rows)
+        for path in [work / "out.jsonl", *jobs.jobs_dir().glob("*/*")]:
+            if path.is_file():
+                assert "PRIVATE" not in path.read_text()
     finally:
         if caller.poll() is None:
             caller.kill()
             caller.wait(timeout=3)
         for state in jobs.list_jobs(light=True):
             pid = state.get("pid")
-            if pid and pid != os.getpgrp():
+            if pid and pid != os.getpgrp() and state["status"] in ("running", "waiting", "starting"):
                 try:
                     os.killpg(pid, signal.SIGKILL)
                 except ProcessLookupError:

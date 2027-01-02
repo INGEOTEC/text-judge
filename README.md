@@ -8,9 +8,8 @@
 # text-judge
 
 A plugin for [Claude Code](https://claude.com/product/claude-code),
-[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli)
-and [opencode](https://opencode.ai) that classifies text from a rubric.
-These three plugin hosts provide commands. The Python CLI supports four
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli),
+[opencode](https://opencode.ai) and Codex CLI that classifies text from a rubric. The Python CLI supports four
 classification engines — `claude`, `copilot`, `opencode` and `codex`.
 Use [Codex CLI](https://ingeotec.github.io/text-judge/pages/install.html#codex) from a shell with `--engine codex --model ID`. *In development: Stage 1 (below) predicts with
 a rubric and no training set; the other modes are planned.*
@@ -82,8 +81,8 @@ so uninstall the files first.
 
 ### Codex CLI
 
-Codex labels texts through the Python CLI. It has no text-judge plugin
-commands. On macOS or Linux, this example uses Bash, Node.js with npm,
+Codex CLI can host guided skills or label texts through the Python CLI.
+On macOS or Linux, this example uses Bash, Node.js with npm,
 Git and Python 3. For other installation options see the
 [official Codex CLI guide](https://learn.chatgpt.com/docs/codex/cli).
 
@@ -101,6 +100,48 @@ with `codex login status`.
 ```bash
 git clone https://github.com/INGEOTEC/text-judge
 cd text-judge
+```
+
+**Local skills.** From the clone, link the six skill directories into
+your personal skills directory. Keep the clone in place.
+
+```bash
+mkdir -p "$HOME/.agents/skills"
+for skill in "$PWD"/codex/skills/text-judge-*; do
+  ln -s "$skill" "$HOME/.agents/skills/"
+done
+```
+
+**Checking the installation.** A temporary local catalog was tested with
+Codex CLI 0.180.0 and text-judge 0.1.0. In a fresh session, try
+`$text-judge-status` before configuring the project. If the skill is listed
+but file reads are denied, check the session's access to the installed
+directory. Nested macOS sandboxes can block shell commands even when discovery
+works. Run from a terminal with access to the clone and project. After setup,
+verify both `engine` and `models.codex` in `.text-judge.json` when using Codex
+for classification. Use the same home and state directories for job status
+as for launch.
+
+**Marketplace alternative.** Only after the maintainer lists text-judge
+in the INGEOTEC Codex marketplace, you can install the plugin instead:
+
+```bash
+codex plugin marketplace add INGEOTEC/plugins
+codex plugin add text-judge@ingeotec
+```
+
+Start a fresh Codex CLI session in your data project. Run
+`$text-judge-init --project` to choose the classification engine and model.
+Hosting the skills in Codex leaves that choice independent. Use
+`$text-judge-label "my data.csv"` for the guided workflow and
+`$text-judge-status` to check progress. For individual steps, use
+`$text-judge-define`, `$text-judge-pilot` and `$text-judge-classify`.
+The guided workflow asks you to approve the rubric and confirm the full run.
+
+**Shell setup.** To select Codex as the classification engine from the clone,
+continue with the following checks.
+
+```bash
 python3 -m text_judge config engines
 python3 -m text_judge config models codex
 ```
@@ -231,6 +272,11 @@ That is 1,080 calls (360 texts x 3 formulations), roughly two to three and a
 half hours with `haiku`; repeat the `predict` command until it prints
 `complete: 1080/1080 pairs`. The numbers of such a run are in
 [docs/replication/delitos-claude-haiku.md](docs/replication/delitos-claude-haiku.md).
+
+On 360 Delitos texts, `gpt-6-luna` agreed across all three formulations on
+340 texts (0.9444 consistency, 95% CI 0.9194–0.9667). The majority vote
+scored 0.8814 macro-recall and 0.8472 macro-F1 with no unknown labels.
+[Compare the Codex, Haiku and Qwen runs](docs/replication/delitos-codex-luna.md).
 
 To label your own texts, give `predict --input FILE` a CSV, TSV or Excel file
 (with `--text-column`; see Stage 2 below) or a JSON-lines file with `id` and

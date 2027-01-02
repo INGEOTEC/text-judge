@@ -497,3 +497,35 @@ def test_codex_install_navigation():
     assert f"({SITE_URL}pages/install.html#codex)" in README
     for name in ("configuration", "command-line", "label", "delitos"):
         assert "(install.qmd#codex)" in page(f"pages/{name}.qmd")
+
+
+def test_codex_skill_installation():
+    for body in (README, page("pages/install.qmd")):
+        assert "codex/skills/text-judge-*" in body
+        assert "Only after the maintainer lists" in body
+        assert "codex plugin marketplace add INGEOTEC/plugins\ncodex plugin add text-judge@ingeotec" in body
+        for verb in ("init", "define", "pilot", "classify", "label", "status"):
+            assert "$text-judge-" + verb in body
+            assert "$text-judge-" + verb in page("pages/command-line.qmd")
+    assert "$text-judge-label" in page("index.qmd")
+
+
+def test_verified_luna_replication():
+    path = "docs/replication/delitos-codex-luna.md"
+    record = (ROOT / path).read_text()
+    historical = (ROOT / "docs/replication/delitos-claude-haiku.md").read_text()
+    site = page("pages/delitos.qmd")
+    comparison = site.split("{#codex-luna}", 1)[1].split("## A run with Claude", 1)[0]
+    assert f"]({path})" in README and path in comparison
+    assert "(pages/delitos.qmd#codex-luna)" in page("index.qmd")
+    assert "complete: 1080/1080 pairs" in record
+    assert "0.9444  [0.9194, 0.9667]" in record
+    assert "macro-recall 0.8814  macro-F1 0.8472  (n=360)" in record
+    row = "| Codex (`gpt-6-luna`) | 0.9444 [0.9194, 0.9667] | 0.8814 | 0.8472 | 0.0000 |"
+    assert row in record and row in comparison
+    for line in historical.splitlines():
+        if line.startswith(("| Claude", "| Qwen")):
+            assert line in record and line in comparison
+    for body in (README, page("index.qmd")):
+        for value in ("gpt-6-luna", "0.9444", "0.9194", "0.9667", "0.8814", "0.8472"):
+            assert value in body

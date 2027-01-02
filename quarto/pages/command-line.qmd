@@ -14,7 +14,16 @@ title: "Command line"
 | `/text-judge:status` | Check on a background labelling job (progress, time left, what to do if it stopped) |
 
 In opencode the commands are spelled `/text-judge/<name>`, for example
-`/text-judge/label`.
+`/text-judge/label`. In Codex CLI, use the corresponding skills:
+
+```text
+$text-judge-init --project --advanced
+$text-judge-label "survey data.xlsx" --sheet Responses
+$text-judge-define codebook.json
+$text-judge-pilot --input texts.jsonl --rubric rubric.json
+$text-judge-classify --input texts.jsonl --rubric rubric.json --out results.jsonl
+$text-judge-status
+```
 
 ## Subcommands {#subcommands}
 
@@ -22,7 +31,7 @@ The commands above run these subcommands of the command-line tool, which you can
 also use directly as `python3 -m text_judge <name>`. `--help` gives the options
 of each one (`python3 -m text_judge <name> --help`).
 
-For [Codex CLI](install.qmd#codex), use the shell directly. This example
+For [Codex CLI](install.qmd#codex), you can also use the shell directly. This example
 starts a background run from a clone. Use the job ID it prints with
 `python3 -m text_judge status JOB_ID` or `python3 -m text_judge stop JOB_ID`.
 

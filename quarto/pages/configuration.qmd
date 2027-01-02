@@ -23,6 +23,9 @@ found from the current directory upwards) and command-line flags
 (`--engine`, `--model`, `--pause`); each one overrides the previous. An
 explicit `null` in the project file lifts a global limit.
 
+In Codex CLI, use `$text-judge-init --project` for project settings. Add
+`--advanced` to change the pause and call limits.
+
 ### Selecting Codex
 
 After [Codex setup](install.qmd#codex), choose an explicit model ID, even when the list suggests a default. If the
