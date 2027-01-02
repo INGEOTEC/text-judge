@@ -107,7 +107,7 @@ def corpus():
 @pytest.fixture
 def fake_codex(fake_cli):
     return fake_cli("codex", r'''
-import json, os, signal, sys, time
+import json, os, sys, time
 from pathlib import Path
 
 def emit(**event):
@@ -131,11 +131,6 @@ if sys.argv[1] == "app-server":
 assert sys.argv[1] == "exec"
 prompt = sys.stdin.buffer.read().decode()
 gate = os.getenv("TEST_CODEX_GATE")
-if gate:
-    def terminate(*args):
-        Path(gate + ".terminated").touch()
-        sys.exit(143)
-    signal.signal(signal.SIGTERM, terminate)
 with open(LOG, "a") as log:
     log.write(json.dumps(dict(argv=sys.argv[1:], cwd=os.getcwd(), ls=os.listdir(),
                               prompt=prompt, pid=os.getpid(), group=os.getpgrp())) + "\n")

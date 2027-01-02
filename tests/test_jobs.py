@@ -442,46 +442,58 @@ from text_judge.cli import main
 if main(["start", *sys.argv[1:]]) == 0:
     signal.pause()
 """
+    # Start before the fake can begin its 15-second wait. Natural expiry
+    # must never count as successful cancellation.
+    stop_deadline = time.monotonic() + 10
+    child_pid = None
     caller = subprocess.Popen([sys.executable, "-c", launcher, *args],
                               start_new_session=True)
 
-    def wait_for(check):
-        deadline = time.monotonic() + 10
+    def wait_for(condition, check, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            if check():
+            if check() and time.monotonic() < deadline:
                 return
             time.sleep(.03)
-        pytest.fail(f"job timed out: {jobs.list_jobs()}")
+        states = [{key: state.get(key) for key in ("pid", "alive", "status", "pairs_done")}
+                  for state in jobs.list_jobs()]
+        pytest.fail(f"timed out waiting for {condition}: launcher={caller.pid}, "
+                    f"child={child_pid} alive={jobs._alive(child_pid)}, jobs={states}")
 
     try:
-        wait_for(lambda: fake_codex.exists() and fake_codex.read_text().count("\n") == 2)
+        wait_for("second call", lambda: fake_codex.exists()
+                 and fake_codex.read_text().count("\n") == 2)
         job, = jobs.jobs_dir().iterdir()
         status = jobs.job_status(job)
         pid = status["pid"]
         assert os.getsid(pid) == pid != caller.pid
-        child = json.loads(fake_codex.read_text().splitlines()[1])
-        assert os.getpgid(child["pid"]) == pid
+        child_pid = json.loads(fake_codex.read_text().splitlines()[1])["pid"]
         assert os.getpgid(caller.pid) == caller.pid
-        os.killpg(caller.pid, signal.SIGTERM)
+        caller.terminate()
         assert caller.wait(timeout=3) == -signal.SIGTERM
         assert jobs.job_status(job)["pairs_done"] == 1
+        assert jobs._alive(pid) and jobs._alive(child_pid)
+        assert os.getpgid(child_pid) == pid
         if stop:
             jobs.stop_job(job)
-            wait_for(lambda: (work / "release.terminated").exists())
-            wait_for(lambda: not jobs._alive(child["pid"]))
-            wait_for(lambda: jobs.job_status(job)["status"] == "stopped")
+            wait_for("child exit", lambda: not jobs._alive(child_pid), stop_deadline)
+            wait_for("worker exit", lambda: not jobs._alive(pid), stop_deadline)
+            wait_for("stopped state", lambda: jobs.job_status(job)["status"] == "stopped",
+                     stop_deadline)
             assert jobs.job_status(job)["pairs_done"] == 1
+            assert len((work / "out.jsonl").read_text().splitlines()) == 1
             gate.touch()
             resumed = jobs.create_job(args, work)
             resumed_pid = jobs.spawn(resumed)
-            wait_for(lambda: jobs.job_status(resumed)["status"] == "complete")
-            wait_for(lambda: os.waitpid(resumed_pid, os.WNOHANG)[0] == resumed_pid)
+            wait_for("resume", lambda: jobs.job_status(resumed)["status"] == "complete")
+            wait_for("resume exit", lambda: os.waitpid(resumed_pid, os.WNOHANG)[0] == resumed_pid)
             # One completed, one cancelled, two remaining after resume.
             assert len(fake_codex.read_text().splitlines()) == 4
             assert "PRIVATE" not in (resumed / "log.txt").read_text()
         else:
             gate.touch()
-            wait_for(lambda: jobs.job_status(job)["status"] == "complete")
+            wait_for("completion", lambda: jobs.job_status(job)["status"] == "complete")
             status = jobs.job_status(job)
             assert status["attempts"] == 1
             assert status["pairs_done"] == status["pairs_total"] == 3
@@ -498,7 +510,8 @@ if main(["start", *sys.argv[1:]]) == 0:
             caller.wait(timeout=3)
         for state in jobs.list_jobs(light=True):
             pid = state.get("pid")
-            if pid and pid != os.getpgrp() and state["status"] in ("running", "waiting", "starting"):
+            # A stopped leader can still have a live child in its group.
+            if pid and pid > 1 and pid not in (os.getpgrp(), caller.pid):
                 try:
                     os.killpg(pid, signal.SIGKILL)
                 except ProcessLookupError:
